@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; frame-src data:">
+<title>Piesok Mail</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="top" id="top"></header>
+  <div class="body">
+    <nav class="rail" id="rail"></nav>
+    <aside class="side card" id="side"></aside>
+    <main class="main">
+      <div class="cmd card" id="cmd"></div>
+      <div class="split" id="split"><section class="list card" id="list"></section><section class="read card" id="read"></section></div>
+      <div class="card page" id="page" hidden></div>
+    </main>
+  </div>
+</div>
+<div id="overlay"></div>
+<div id="popup"></div>
+<div id="ask"></div>
+<div id="menu"></div>
+<div id="toasts"></div>
+<div id="status" hidden></div>
+<script src="qwebchannel.js"></script>
+<script src="i18n.js"></script>
+<script src="strings.js"></script>
+<script src="data.js"></script>
+<script src="icons.js"></script>
+<script src="popup.js"></script>
+<script src="editor.js"></script>
+<script src="settings.js"></script>
+<script src="crypto.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

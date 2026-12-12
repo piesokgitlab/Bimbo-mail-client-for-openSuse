@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Piesok Mail
+GenericName=Mail client
+GenericName[sk]=Poštový klient
+Comment=IMAP, POP3 and SMTP mail client
+Comment[sk]=Poštový klient pre IMAP, POP3 a SMTP
+Exec=piesok-mail
+Icon=piesok-mail
+Terminal=false
+Categories=Network;Email;
+StartupWMClass=piesok-mail

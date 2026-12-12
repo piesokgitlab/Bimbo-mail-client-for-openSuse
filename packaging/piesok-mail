@@ -1,0 +1,7 @@
+#!/usr/bin/python3.13 -IB
+import sys
+
+sys.path.insert(0, "/usr/share/piesok-mail")
+from piesok_mail.app import main
+
+sys.exit(main())
