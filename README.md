@@ -5,8 +5,8 @@
 A desktop mail client for IMAP, POP3 and SMTP with OpenPGP and S/MIME encryption.
 The interface comes in English and Slovak.
 
-> **Early version (0.4.2).** It has only had light use and no independent security review.
-> It can move and delete mail: try it with a mailbox you can afford to lose.
+> **Current production version: 0.4.3.** It has had limited use and no independent security
+> review. It can move and delete mail: keep a backup of anything important.
 
 ![Reading a message](docs/screenshots/black.png)
 
