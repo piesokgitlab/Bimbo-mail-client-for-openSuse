@@ -23,7 +23,7 @@ def main():
         os.environ["XDG_DATA_HOME"], os.environ["XDG_CONFIG_HOME"] = tmp, tmp
 
     from PySide6.QtCore import QBuffer, QByteArray, QFile, QIODevice, QLockFile, QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
-    from PySide6.QtGui import QDesktopServices, QIcon
+    from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtPrintSupport import QPrintDialog, QPrinter
     from PySide6.QtWebChannel import QWebChannel
@@ -395,6 +395,9 @@ def main():
     page.setWebChannel(channel)
     view.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
     view.setWindowTitle("Piesok Mail")
+    # handled by the window: the page does not see keys pressed while the message frame has the focus
+    printing = QShortcut(QKeySequence("Ctrl+P"), view)
+    printing.activated.connect(lambda: bridge.send_event("print", None))
 
     tray = QSystemTrayIcon(app.windowIcon())
     tray.setToolTip("Piesok Mail")

@@ -29,6 +29,7 @@ function onEvent(text){
   else if (name === 'mailto') startCompose(null, data);
   else if (name === 'compose') startCompose();
   else if (name === 'sync') sync(false);
+  else if (name === 'print') { if (!S.dlg && !$('#ask').firstChild) printMail('print'); }
   else if (name === 'printed') toast(t(!data.ok ? 'printFail' : data.pdf ? 'pdfSaved' : 'printSent'));
   else if (name === 'quit') keepDraft().then(saved => api(saved ? 'quit_now' : 'quit_cancel'));
   else if (name === 'hover') { $('#status').textContent = data; $('#status').hidden = !data; }
@@ -625,8 +626,11 @@ function showMenu(x, y, items){
 
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-a]');
+  const openedBy = $('#menu').firstChild ? $('#menu').dataset.from : '';
   if (!e.target.closest('#menu') || el) $('#menu').innerHTML = '';
   if (!el || el.disabled) return;
+  if (el.dataset.a === openedBy) return;  // the button that opened a menu also closes it
+  if (!el.closest('#menu')) $('#menu').dataset.from = el.dataset.a;
   if (el.type === 'checkbox') return ACTIONS[el.dataset.a](el);
   syncCompose();
   await ACTIONS[el.dataset.a](el);
@@ -691,7 +695,6 @@ document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('.compose'
 document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.key.toLowerCase() === 'q') { e.preventDefault(); api('quit_request'); return; }
   if ($('#ask').firstChild) { if (e.key === 'Escape') $('#ask').cancel(); return; }
-  if (e.ctrlKey && e.key.toLowerCase() === 'p') { e.preventDefault(); if (!S.dlg) printMail('print'); return; }
   if (e.key === 'Escape') { if (popupOpen()) return $('#popup').replaceChildren(); $('#menu').innerHTML = ''; if (S.dlg) closeDlg(); return; }
   if (popupOpen() || S.dlg || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input,select,[contenteditable]')) return;
   if (e.key === 'Enter' && e.target.classList.contains('msg')) return e.target.click();
@@ -707,6 +710,8 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'F5') sync(true);
 });
 darkQ.addEventListener('change', () => render());
+// a click into the message happens in its own frame: the window only notices that it lost the focus
+window.addEventListener('blur', () => { $('#menu').innerHTML = ''; });
 
 new QWebChannel(qt.webChannelTransport, async channel => {
   bridge = channel.objects.bridge;
