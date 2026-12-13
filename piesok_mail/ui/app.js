@@ -51,7 +51,10 @@ const darkQ = matchMedia('(prefers-color-scheme: dark)');
 const themeNow = () => S.prefs.theme === 'system' ? (darkQ.matches ? 'black' : 'light') : S.prefs.theme;
 function applyLook(){
   const r = document.documentElement;
-  r.dataset.theme = themeNow(); r.dataset.palette = S.prefs.palette; r.dataset.density = S.prefs.density; r.lang = S.prefs.lang;
+  // written only when different: even an unchanged value makes the browser restyle the whole window
+  for (const [key, value] of [['theme', themeNow()], ['palette', S.prefs.palette], ['density', S.prefs.density]])
+    if (r.dataset[key] !== value) r.dataset[key] = value;
+  if (r.lang !== S.prefs.lang) r.lang = S.prefs.lang;
 }
 const isMail = s => typeof s === 'string' && /^[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+$/.test(s);
 const accOf = id => S.accounts.find(a => a.id === id);
@@ -61,8 +64,10 @@ const avatar = name => `<div class="av" style="background:linear-gradient(135deg
 const live = () => S.messages.filter(m => accOf(m.acc));
 const unreadIn = (acc, folder) => live().filter(m => m.folder === folder && m.unread && (acc === 'all' || m.acc === acc)).length;
 const dayDiff = d => Math.round((new Date().setHours(0,0,0,0) - new Date(d).setHours(0,0,0,0)) / 864e5);
-const shortTime = d => dayDiff(d) === 0 ? d.toLocaleTimeString(locale(), {hour:'2-digit', minute:'2-digit'})
-  : d.toLocaleDateString(locale(), dayDiff(d) < 7 ? {weekday:'short'} : {day:'numeric', month:'numeric'});
+/* a formatter is expensive to create and the list needs one per row: make each only once */
+const formats = new Map();
+const formatter = options => { const key = locale() + JSON.stringify(options); return formats.get(key) || formats.set(key, new Intl.DateTimeFormat(locale(), options)).get(key); };
+const shortTime = d => { const n = dayDiff(d); return formatter(n === 0 ? {hour:'2-digit', minute:'2-digit'} : n < 7 ? {weekday:'short'} : {day:'numeric', month:'numeric'}).format(d); };
 const groupOf = m => m.pin ? 'pinned' : dayDiff(m.date) <= 0 ? 'today' : dayDiff(m.date) === 1 ? 'yesterday' : dayDiff(m.date) < 7 ? 'week' : 'older';
 
 /* ---------- sender identities ---------- */
@@ -106,6 +111,35 @@ function put(id, html){
   el._html = html; el.innerHTML = html;
   return true;
 }
+/* The list can have hundreds of rows and laying them all out takes a slow computer a third of a second,
+   so only the rows that changed are replaced. */
+function putList({head, items}){
+  const list = $('#list');
+  if (list._head !== head || !list._rows?.isConnected) {
+    const scroll = list._rows?.scrollTop;
+    list.innerHTML = head + '<div class="rows"></div>';
+    Object.assign(list, {_head:head, _rows:list.lastElementChild, _nodes:new Map()});
+    fill(list, items);
+    if (scroll) list._rows.scrollTop = scroll;
+  } else fill(list, items);
+}
+function fill({_rows:rows, _nodes:nodes}, items){
+  const wanted = new Map(items);
+  for (const [key, node] of nodes) if (wanted.get(key) !== node._html) { node.remove(); nodes.delete(key); }
+  let at = rows.firstElementChild;
+  for (const [key, html] of items) {
+    let node = nodes.get(key);
+    if (!node) {
+      const holder = document.createElement('template');
+      holder.innerHTML = html.trim();
+      node = holder.content.firstElementChild;
+      node._html = html;
+      nodes.set(key, node);
+    }
+    if (node === at) at = at.nextElementSibling;
+    else rows.insertBefore(node, at);
+  }
+}
 function render(){
   applyLook();
   put('top', `<div class="brand"><span class="logo"><i></i></span>Piesok Mail</div>
@@ -125,8 +159,7 @@ function render(){
   if (people) return put('page', peopleView());
   put('cmd', commandBar());
   $('#split').classList.toggle('bottom', S.prefs.pane === 'bottom');
-  const rows = $('#list .rows')?.scrollTop;
-  if (put('list', listView()) && rows) $('#list .rows').scrollTop = rows;
+  putList(listView());
   renderRead();
 }
 function renderRead(){
@@ -171,22 +204,24 @@ function listView(){
   const list = visible();
   const heading = S.q ? `“${esc(S.q)}”` : S.folder === 'flagged' ? t('flaggedF') : S.acc === 'all' && S.folder === 'inbox' ? t('unified') : esc(folderName(S.folder));
   let last = '';
-  const rows = list.slice(0, 500).map(m => {
-    const g = groupOf(m), head = g !== last ? `<div class="group">${t(last = g)}</div>` : '';
+  const items = [];
+  for (const m of list.slice(0, 500)) {
+    const g = groupOf(m);
+    if (g !== last) items.push(['g:' + g, `<div class="group">${t(last = g)}</div>`]);
     const who = ['sent','drafts'].includes(m.folder) ? (m.to || t('drafts')) : m.from;
-    return head + `<div class="msg ${m.unread ? 'unread' : ''} ${m.id === S.sel ? 'on' : ''}" data-a="open" data-id="${m.id}" tabindex="0">
+    items.push(['m:' + m.id, `<div class="msg ${m.unread ? 'unread' : ''} ${m.id === S.sel ? 'on' : ''}" data-a="open" data-id="${m.id}" tabindex="0">
       ${avatar(who)}
       <div class="from">${esc(who)}</div><div class="time">${shortTime(m.date)}</div>
       <div class="subj">${m.tag ? `<span class="tag" style="background:hsl(${hue(m.tag)} 70% 40%)">${esc(m.tag)}</span>` : ''}${esc(m.subject || t('noSubject'))}</div>
       <div class="marks">${m.atts.length ? I.clip : ''}${m.pin ? `<span class="c-orange">${I.pin}</span>` : ''}${m.flag ? `<span class="c-red">${I.flag}</span>` : ''}</div>
       <div class="prev">${esc(m.text.slice(0,160))}</div><div><span class="dot" style="display:inline-block;background:${accOf(m.acc).color}" title="${esc(accOf(m.acc).email)}"></span></div>
-      <div class="hov"><button data-a="arch" data-id="${m.id}" class="c-green" title="${t('arch')}">${I.archive}</button><button data-a="flag" data-id="${m.id}" class="c-red" title="${t('flag')}">${I.flag}</button><button data-a="del" data-id="${m.id}" class="c-red" title="${t('del')}">${I.trash}</button></div></div>`;
-  }).join('');
+      <div class="hov"><button data-a="arch" data-id="${m.id}" class="c-green" title="${t('arch')}">${I.archive}</button><button data-a="flag" data-id="${m.id}" class="c-red" title="${t('flag')}">${I.flag}</button><button data-a="del" data-id="${m.id}" class="c-red" title="${t('del')}">${I.trash}</button></div></div>`]);
+  }
   const tabs = !S.q && S.folder === 'inbox'
     ? `<button class="tab ${S.tab === 'focused' ? 'on' : ''}" data-a="tab" data-v="focused">${t('focused')}</button><button class="tab ${S.tab === 'other' ? 'on' : ''}" data-a="tab" data-v="other">${t('other')}</button>` : '';
-  return `<div class="list-head"><h2>${heading}</h2><div class="tabs">${tabs}<div class="chips">
-      ${['unread','files'].map(f => `<button class="chip ${S.filter === f ? 'on' : ''}" data-a="filter" data-v="${f}">${t(f)}</button>`).join('')}</div></div></div>
-    <div class="rows">${rows || `<div class="empty"><b>${t('noMsgs')}</b><br>${t('noMsgsSub')}</div>`}</div>`;
+  return {items:items.length ? items : [['empty', `<div class="empty"><b>${t('noMsgs')}</b><br>${t('noMsgsSub')}</div>`]],
+    head:`<div class="list-head"><h2>${heading}</h2><div class="tabs">${tabs}<div class="chips">
+      ${['unread','files'].map(f => `<button class="chip ${S.filter === f ? 'on' : ''}" data-a="filter" data-v="${f}">${t(f)}</button>`).join('')}</div></div></div>`};
 }
 /* links in plain text; one pass, so no input can freeze the window */
 function linkify(text){
