@@ -32,6 +32,14 @@ def _context():
     return ssl.create_default_context()
 
 
+class Token(str):
+    """An OAuth access token where a password would otherwise go."""
+
+
+def _xoauth2(user, token):
+    return f"user={user}\x01auth=Bearer {token}\x01\x01"
+
+
 def describe(exc):
     """Turn a low level exception into (code, detail) for the UI."""
     if isinstance(exc, MailError):
@@ -101,17 +109,29 @@ class Imap:
                 if server["security"] == "starttls":
                     self.c.starttls(_context())
             try:
-                if user.isascii() and password.isascii():
-                    self.c.login(user, password)
-                else:
-                    self.c.authenticate("PLAIN", lambda _: f"\0{user}\0{password}".encode())
+                self._login(user, password)
             except imaplib.IMAP4.error as e:
-                raise MailError("auth", e) from e
+                # Apple says IMAP usually wants only the part before "@", SMTP the whole address
+                if server["host"].lower() != "imap.mail.me.com" or "@" not in user:
+                    raise MailError("auth", e) from e
+                try:
+                    self._login(user.split("@")[0], password)
+                except imaplib.IMAP4.error:
+                    raise MailError("auth", e) from e
             self.caps = self.c.capability()[1][0].decode().upper().split()
         except imaplib.IMAP4.error as e:
             raise MailError("server", e) from e
         self.selected = None
         self.prefix, self.delim = "", "/"
+
+    def _login(self, user, password):
+        if isinstance(password, Token):
+            # a second call means the server sent an error to be acknowledged with an empty line
+            self.c.authenticate("XOAUTH2", lambda challenge: b"" if challenge else _xoauth2(user, password).encode())
+        elif user.isascii() and password.isascii():
+            self.c.login(user, password)
+        else:
+            self.c.authenticate("PLAIN", lambda _: f"\0{user}\0{password}".encode())
 
     def ok(self, result):
         status, data = result
@@ -258,8 +278,12 @@ def pop_connect(server, user, password):
             c.stls(_context())
     try:
         c._encoding = "utf-8"
-        c.user(user)
-        c.pass_(password)
+        if isinstance(password, Token):
+            c._shortcmd("AUTH XOAUTH2")
+            c._shortcmd(base64.b64encode(_xoauth2(user, password).encode()).decode())
+        else:
+            c.user(user)
+            c.pass_(password)
     except poplib.error_proto as e:
         c.close()
         raise MailError("auth", e) from e
@@ -276,7 +300,9 @@ def smtp_connect(server, user, password):
     try:
         c.ehlo_or_helo_if_needed()
         # plain test servers may not offer authentication at all
-        if c.has_extn("auth") or server["security"] != "none":
+        if isinstance(password, Token):
+            c.auth("XOAUTH2", lambda challenge=None: "" if challenge else _xoauth2(user, password))
+        elif c.has_extn("auth") or server["security"] != "none":
             c.login(user, password)
     except Exception:
         c.close()

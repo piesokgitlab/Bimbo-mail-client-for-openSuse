@@ -10,8 +10,16 @@
 <div id="app">
   <header class="top" id="top"></header>
   <div class="body">
-    <nav class="rail" id="rail"></nav>
-    <aside class="side card" id="side"></aside>
+    <nav class="rail">
+      <div class="railbox" id="railTop"></div>
+      <div class="raccounts" id="railAcc"><span class="marker" id="marker" hidden></span><div class="railbox" id="railList"></div></div>
+      <div class="railbox" id="railEnd"></div>
+    </nav>
+    <aside class="side card" id="side">
+      <div id="sideTop"></div>
+      <div class="tree" id="tree"><span class="pill" id="pill"></span><div class="fgroup" id="sCommon"></div><div class="fgroup" id="sFavs"></div><div id="sAcc"></div></div>
+      <div class="side-foot" id="sideFoot"></div>
+    </aside>
     <main class="main">
       <div class="cmd card" id="cmd"></div>
       <div class="split" id="split"><section class="list card" id="list"></section><section class="read card" id="read"></section></div>

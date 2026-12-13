@@ -3,12 +3,12 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const THEMES = ['light','color','black','system'];
 const FOLDERS = ['inbox','drafts','sent','archive','junk','trash'];
 const S = {prefs:{lang:'en', theme:'system', palette:'aurora', density:'comfy', pane:'right', interval:'5'}, accounts:[], rules:[], messages:[],
-  view:'mail', acc:'all', folder:'inbox', tab:'focused', filter:null, q:'', hits:null, sel:null, compose:null, closed:{}, dlg:null, form:null, rule:null, body:null, syncing:false};
+  view:'mail', acc:'all', folder:'inbox', tab:'focused', filter:null, q:'', hits:null, sel:null, compose:null, current:'', pins:[], where:'common', more:{}, enter:0, dlg:null, form:null, rule:null, body:null, syncing:false};
 
 const t = k => (STRINGS[k] || [k,k])[S.prefs.lang === 'sk' ? 1 : 0];
 /* English users keep their own regional date and time format (US, GB, ...) */
 const locale = () => S.prefs.lang === 'sk' ? 'sk-SK' : navigator.language.startsWith('en') ? navigator.language : 'en-GB';
-const errText = e => { const k = 'e_' + e.code; return `${t(STRINGS[k] ? k : 'e_other')}${e.detail ? ` (${e.detail})` : ''}`; };
+const errText = e => { const k = e.code === 'signin' && !S.msReady ? 'msNotReady' : 'e_' + e.code; return `${t(STRINGS[k] ? k : 'e_other')}${e.detail ? ` (${e.detail})` : ''}`; };
 
 /* ---------- bridge to the application ---------- */
 let bridge, callId = 0;
@@ -44,7 +44,7 @@ async function guard(promise){
   }
 }
 const setMessages = list => { S.messages = list.map(m => ({...m, date:new Date(m.date)})); };
-function setState(st){ S.about = st.about || S.about; S.cryptoAssigned = st.assigned || S.cryptoAssigned; S.prefs = st.prefs; S.accounts = st.accounts; S.rules = st.rules; setMessages(st.messages); }
+function setState(st){ S.about = st.about || S.about; S.cryptoAssigned = st.assigned || S.cryptoAssigned; S.prefs = st.prefs; S.accounts = st.accounts; S.rules = st.rules; S.contacts = st.contacts || []; S.msReady = st.msReady ?? S.msReady; if (st.panel) { S.pins = st.panel.favorites; S.current = st.panel.account || S.current; } setMessages(st.messages); }
 
 /* ---------- helpers ---------- */
 const darkQ = matchMedia('(prefers-color-scheme: dark)');
@@ -149,11 +149,8 @@ function render(){
       <button class="tbtn" data-a="settings" title="${t('settings')}">${I.gear}</button>
       <button class="tbtn" data-a="about" title="${t('about')}" aria-label="${t('about')}">${I.info}</button></div>`);
   if ($('#q').value !== S.q) $('#q').value = S.q;
-  put('rail', `<button data-a="view" data-v="mail" class="${S.view === 'mail' ? 'on' : ''}" title="${t('mail')}">${I.mail}</button>
-    <button data-a="view" data-v="people" class="${S.view === 'people' ? 'on' : ''}" title="${t('people')}">${I.people}</button>
-    <span class="sp"></span><button data-a="settings" title="${t('settings')}">${I.gear}</button>`);
-  const scroll = $('#side .tree')?.scrollTop;
-  if (put('side', sidebar()) && scroll) $('#side .tree').scrollTop = scroll;
+  renderRail();
+  renderSide();
   const people = S.view === 'people';
   $('#cmd').hidden = $('#split').hidden = people; $('#page').hidden = !people;
   if (people) return put('page', peopleView());
@@ -177,20 +174,94 @@ function renderRead(){
   put('read', readView());
 }
 
-function folderBtn(acc, folder, label, icon){
-  const n = folder === 'flagged' ? 0 : unreadIn(acc, folder);
-  return `<button ${isCustom(folder) ? 'data-custom ' : ''}class="folder ${S.view === 'mail' && !S.q && S.acc === acc && S.folder === folder ? 'on' : ''}" data-a="folder" data-acc="${acc}" data-v="${esc(folder)}">${icon}<span>${esc(label)}</span>${n ? `<b>${n}</b>` : ''}</button>`;
+/* ---------- the rail and the side panel: one mailbox at a time ---------- */
+const SYSTEM_MORE = ['drafts','sent','archive','junk','trash'];  // behind one line unless wanted
+const current = () => accOf(S.current) || S.accounts[0];
+/* one after another: the calls run on several threads and an older choice must not be written last */
+let saving = Promise.resolve();
+const savePanel = () => saving = saving.then(() => guard(api('save_panel', {account:S.current, favorites:S.pins})));
+const pinned = (acc, folder) => S.pins.some(p => p.acc === acc && p.folder === folder);
+/* the number on a mailbox: what waits there, outside junk and deleted items, each message once */
+const unreadOfAccount = id => new Set(live().filter(m => m.acc === id && m.unread && !m.draft && m.folder !== 'junk' && m.folder !== 'trash').map(m => m.mid || m.id)).size;
+const initial = a => ([...String(a.label).replace(/^[^\p{L}\p{N}]+/u, '')][0] || '@').toUpperCase();
+
+function renderRail(){
+  put('railTop', `<button data-a="view" data-v="mail" class="${S.view === 'mail' ? 'on' : ''}" title="${t('mail')}">${I.mail}</button>
+    <button data-a="view" data-v="people" class="${S.view === 'people' ? 'on' : ''}" title="${t('people')}">${I.people}</button>${S.accounts.length ? '<span class="line"></span>' : ''}`);
+  const chosen = current()?.id;
+  put('railList', S.accounts.map(a => { const n = unreadOfAccount(a.id);
+    return `<button class="racc ${a.id === chosen ? 'on' : ''}" style="background:${esc(a.color)}" data-a="pickAccount" data-v="${a.id}" title="${esc(a.label)} · ${esc(a.email)}">${esc(initial(a))}${n ? `<i>${n > 99 ? '99+' : n}</i>` : ''}</button>`; }).join(''));
+  put('railEnd', `<button data-a="settings" title="${t('settings')}">${I.gear}</button>`);
+  place();
 }
-function sidebar(){
-  return `<button class="compose-btn" data-a="compose">${I.pen}${t('newMail')}</button>
-    <div class="tree">
-      <button class="acc-head" data-a="toggle" data-v="fav">${S.closed.fav ? I.next : I.down}<span class="nm">${t('favorites')}</span></button>
-      ${S.closed.fav ? '' : folderBtn('all','inbox',t('unified'),I.inbox) + folderBtn('all','flagged',t('flaggedF'),I.flag) + folderBtn('all','sent',t('sent'),I.sent)}
-      ${S.accounts.map(a => `
-        <div class="acc-row"><button class="acc-head" data-a="toggle" data-v="${a.id}" title="${esc(a.email)}"><span class="dot" style="background:${a.color}"></span><span class="nm">${esc(a.label)} · ${esc(a.email)}</span><span class="proto">${a.protocol.toUpperCase()}</span></button><button class="mini" data-a="newFolder" data-v="${a.id}" title="${t('newFolder')}" aria-label="${t('newFolder')}">+</button></div>
-        ${S.closed[a.id] ? '' : FOLDERS.map(f => folderBtn(a.id, f, t(f), I[f])).join('') + a.folders.map(n => `<div class="f-row">${folderBtn(a.id, '@'+n, n, I.folder)}<button class="mini del" data-a="delFolder" data-acc="${a.id}" data-v="${esc('@'+n)}" title="${t('delFolder')}" aria-label="${t('delFolder')}">${I.trash}</button></div>`).join('')}`).join('')}
-    </div>
-    <div class="side-foot"><button class="folder" data-a="addAccount">${I.people}<span>${t('addAccount')}</span></button></div>`;
+/* Measuring makes the browser lay the window out: done once, when everything has been written. */
+let placing = 0;
+const place = () => placing ||= requestAnimationFrame(() => { placing = 0; ring(); highlight(); });
+function ring(){
+  const marker = $('#marker'), on = $('#railList .racc.on');
+  marker.hidden = !on;
+  if (on) marker.style.transform = `translateY(${on.offsetTop - 3}px)`;
+}
+
+const isOn = (acc, folder, where) => S.view === 'mail' && !S.q && S.acc === acc && S.folder === folder && S.where === where;
+function folderBtn(acc, folder, label, icon, where, before=''){
+  const n = folder === 'flagged' ? 0 : unreadIn(acc, folder);
+  return `<button ${isCustom(folder) ? 'data-custom ' : ''}class="folder ${isOn(acc, folder, where) ? 'on' : ''}" data-a="folder" data-acc="${acc}" data-v="${esc(folder)}" data-where="${where}">${before}${icon}<span>${esc(label)}</span>${n ? `<b>${n}</b>` : ''}</button>`;
+}
+const starBtn = (acc, folder, shown) => `<button class="mini star ${shown ? 'set' : ''}" data-a="pinFolder" data-acc="${acc}" data-v="${esc(folder)}" title="${t(pinned(acc, folder) ? 'unpinFav' : 'pinFav')}" aria-label="${t(pinned(acc, folder) ? 'unpinFav' : 'pinFav')}">${pinned(acc, folder) ? '★' : '☆'}</button>`;
+
+function commonFolders(){
+  return `<div class="fhead">${t('allBoxes')}</div>` + folderBtn('all','inbox',t('cInbox'),I.inbox,'common') + folderBtn('all','sent',t('cSent'),I.sent,'common') + folderBtn('all','flagged',t('flaggedF'),I.flag,'common');
+}
+function favoriteFolders(){
+  const rows = S.pins.map(p => {
+    const a = accOf(p.acc);
+    if (!a || (isCustom(p.folder) && !a.folders.includes(p.folder.slice(1)))) return '';
+    return `<div class="f-row" title="${esc(a.label)} · ${esc(folderName(p.folder))}">${folderBtn(a.id, p.folder, folderName(p.folder), folderIcon(p.folder), 'favs', `<i class="dot" style="background:${esc(a.color)}"></i>`)}${starBtn(a.id, p.folder, false)}</div>`;
+  }).join('');
+  return rows && `<div class="fhead">★ ${t('favorites')}</div>${rows}`;  // nothing pinned: no section at all
+}
+function accountFolders(){
+  const a = current();
+  if (!a) return '';
+  const open = S.more[a.id] || (S.acc === a.id && S.where === 'account' && SYSTEM_MORE.includes(S.folder));
+  const row = f => `<div class="f-row">${folderBtn(a.id, f, folderName(f), folderIcon(f), 'account')}${starBtn(a.id, f, pinned(a.id, f))}${isCustom(f) ? `<button class="mini del" data-a="delFolder" data-acc="${a.id}" data-v="${esc(f)}" title="${t('delFolder')}" aria-label="${t('delFolder')}">${I.trash}</button>` : ''}</div>`;
+  const hidden = open ? 0 : unreadIn(a.id, 'archive');
+  return `<div class="acc-row"><div class="acc-head" title="${esc(a.email)}"><span class="dot" style="background:${esc(a.color)}"></span><span class="nm">${esc(a.label)}</span><span class="proto">${a.protocol.toUpperCase()}</span></div><button class="mini" data-a="newFolder" data-v="${a.id}" title="${t('newFolder')}" aria-label="${t('newFolder')}">+</button></div>
+    <div class="acc-mail">${esc(a.email)}</div>
+    ${['inbox', ...a.folders.map(n => '@' + n), ...(open ? SYSTEM_MORE : [])].map(row).join('')}
+    <button class="more" data-a="moreFolders" data-v="${a.id}" data-open="${open ? 1 : ''}">${open ? '▴ ' + t('lessF') : '▾ ' + t('moreF')}${hidden ? ` <b>${hidden}</b>` : ''}</button>`;
+}
+function renderSide(){
+  const box = $('#sAcc');
+  if (!S.enter && box._entered && Date.now() - box._entered > 450) { box.classList.remove('enter'); box._entered = 0; }
+  put('sideTop', `<button class="compose-btn" data-a="compose">${I.pen}${t('newMail')}</button>`);
+  put('sCommon', commonFolders());
+  put('sFavs', favoriteFolders());
+  // the slide belongs to a change of mailbox only: a redraw for a new message must not replay it
+  if (!S.enter && box._entered && box._html !== accountFolders()) { box.classList.remove('enter'); box._entered = 0; }
+  put('sAcc', accountFolders());
+  put('sideFoot', `<button class="folder" data-a="addAccount">${I.people}<span>${t('addAccount')}</span></button>`);
+  if (S.enter) {
+    box.style.setProperty('--from', S.enter > 0 ? '14px' : '-14px');
+    [...box.children].forEach((el, i) => el.style.setProperty('--i', Math.min(i, 10)));
+    box.classList.remove('enter'); void box.offsetWidth; box.classList.add('enter');
+    box._entered = Date.now(); S.enter = 0; $('#tree').scrollTop = 0;
+  }
+  place();
+}
+// the panel is hidden in a narrow window: positions are measured again when it comes back
+addEventListener('resize', () => { if ($('#tree .folder')) place(); });
+/* one highlight for the whole panel, gliding to the folder that was chosen */
+function highlight(){
+  const pill = $('#pill'), tree = $('#tree'), row = $('#tree .folder.on');
+  pill.style.opacity = row ? 1 : 0;
+  if (!row) return;
+  let y = 0;
+  for (let el = row; el && el !== tree; el = el.offsetParent) y += el.offsetTop;
+  pill.style.height = row.offsetHeight + 'px';
+  pill.style.transform = `translateY(${y}px)`;
+  if (!pill.classList.contains('glide')) requestAnimationFrame(() => pill.classList.add('glide'));  // not on first sight
 }
 function commandBar(){
   const off = !msgOf(S.sel) || S.compose ? 'disabled' : '';
@@ -209,7 +280,7 @@ function listView(){
     const g = groupOf(m);
     if (g !== last) items.push(['g:' + g, `<div class="group">${t(last = g)}</div>`]);
     const who = ['sent','drafts'].includes(m.folder) ? (m.to || t('drafts')) : m.from;
-    items.push(['m:' + m.id, `<div class="msg ${m.unread ? 'unread' : ''} ${m.id === S.sel ? 'on' : ''}" data-a="open" data-id="${m.id}" tabindex="0">
+    items.push(['m:' + m.id, `<div class="msg ${m.unread ? 'unread' : ''} ${m.id === S.sel ? 'on' : ''}" data-a="open" data-id="${m.id}" tabindex="0" draggable="${!m.draft}">
       ${avatar(who)}
       <div class="from">${esc(who)}</div><div class="time">${shortTime(m.date)}</div>
       <div class="subj">${m.tag ? `<span class="tag" style="background:hsl(${hue(m.tag)} 70% 40%)">${esc(m.tag)}</span>` : ''}${esc(m.subject || t('noSubject'))}</div>
@@ -234,8 +305,9 @@ function linkify(text){
   }).join('');
 }
 function readView(){
-  if (!S.accounts.length) return `<div class="empty"><div class="art">${I.mail}</div><h2>${t('welcome')}</h2><p>${t('welcomeSub')}</p>
-    <div class="row" style="justify-content:center"><button class="btn primary" data-a="addAccount">+ ${t('addAccount')}</button><button class="btn" data-a="dlgBackup">${t('impT')}</button></div></div>`;
+  if (!S.accounts.length) return `<div class="empty"><div class="art">${I.mail}</div><h2>${t('welcome')}</h2><p>${t('welcomeSub')}</p>${S.found?.length ? `
+    <div class="note"><b>${t('tbFound')}</b><br>${S.found.map(esc).join('<br>')}<div class="row" style="justify-content:center"><button class="btn primary" data-a="tbStart">${t('tbMove')}</button></div></div>` : ''}
+    <div class="row" style="justify-content:center"><button class="btn primary" data-a="addAccount">+ ${t('addAccount')}</button><button class="btn" data-a="dlgBackup">${t('impT')}</button><button class="btn" data-a="tbStart">${t('tbT')}</button></div></div>`;
   const m = msgOf(S.sel);
   if (!m || !accOf(m.acc)) return `<div class="empty"><div class="art">${I.mail}</div><b>${t('pick')}</b><br>${t('pickSub')}</div>`;
   const colors = {pdf:'#e11d48', xlsx:'#059669', png:'#8b5cf6'};
@@ -316,7 +388,7 @@ function syncCompose(){ const ed = $('#read .editor'); if (S.compose && ed && $(
 function composeData(){ syncCompose(); const {uid, ...c} = S.compose; return c; }
 async function startCompose(mode, to=''){
   const m = mode && msgOf(S.sel);
-  const acc = accOf(m?.acc) || accOf(S.acc) || S.accounts[0];
+  const acc = accOf(m?.acc) || accOf(S.acc) || current();
   if (!acc) return openDlg('accounts', blankForm());
   if (S.compose && !(await keepDraft())) return;
   const c = {from:acc.id+'|'+acc.email, to};
@@ -397,6 +469,8 @@ async function send(){
 function contacts(){
   const map = new Map();
   for (const m of live()) if (m.folder !== 'junk' && m.addr && !isOwn(m.addr) && !map.has(m.addr)) map.set(m.addr, {name:m.from, addr:m.addr});
+  const known = new Set([...map.keys()].map(a => a.toLowerCase()));
+  for (const p of S.contacts || []) if (!isOwn(p.addr) && !known.has(p.addr.toLowerCase())) map.set(p.addr, p);
   return [...map.values()].sort((a,b) => a.name.localeCompare(b.name, 'sk'));
 }
 function peopleView(){
@@ -450,6 +524,7 @@ function selectNext(id){
   const list = visible(), i = list.findIndex(m => m.id === id);
   if (S.sel === id) { S.sel = list[i+1]?.id || list[i-1]?.id || null; if (S.sel) loadBody(S.sel); }
 }
+let menuPoint;
 async function moveMsg(id, folder){
   const m = msgOf(id); if (!m || m.folder === folder) return;
   const from = m.folder;
@@ -492,8 +567,25 @@ async function savePrefs(changes){
 
 const ACTIONS = {
   view:async el => { if (!(await keepDraft())) return; S.view = el.dataset.v; S.q = ''; },
-  folder:async el => { const {acc, v} = el.dataset; if (!(await keepDraft())) return; Object.assign(S, {view:'mail', acc, folder:v, q:'', sel:null, filter:null}); },
-  toggle:el => { S.closed[el.dataset.v] = !S.closed[el.dataset.v]; },
+  folder:async el => { const {acc, v, where} = el.dataset; if (!(await keepDraft())) return; Object.assign(S, {view:'mail', acc, folder:v, where:where || 'account', q:'', sel:null, filter:null}); },
+  pickAccount:async el => {
+    const id = el.dataset.v, before = S.accounts.findIndex(a => a.id === current()?.id), after = S.accounts.findIndex(a => a.id === id);
+    if (S.view !== 'mail') { if (!(await keepDraft())) return; S.view = 'mail'; }
+    if (before === after) return;
+    S.current = id; S.enter = after > before ? 1 : -1;
+    savePanel();
+  },
+  pinFolder:el => {
+    const {acc, v} = el.dataset;
+    S.pins = pinned(acc, v) ? S.pins.filter(p => p.acc !== acc || p.folder !== v) : [...S.pins, {acc, folder:v}];
+    if (S.where === 'favs' && !pinned(S.acc, S.folder)) S.where = S.acc === current()?.id ? 'account' : 'common';
+    savePanel();
+  },
+  moreFolders:el => {
+    const id = el.dataset.v;
+    S.more[id] = !el.dataset.open;
+    if (!S.more[id] && S.acc === id && S.where === 'account' && SYSTEM_MORE.includes(S.folder)) S.folder = 'inbox';
+  },
   tab:el => { S.tab = el.dataset.v; S.sel = null; },
   filter:el => { S.filter = S.filter === el.dataset.v ? null : el.dataset.v; },
   open:el => openMsg(el.dataset.id),
@@ -504,16 +596,17 @@ const ACTIONS = {
   flag:el => { const m = msgOf(el.dataset.id || S.sel); if (m) setFlags(m, {flag:!m.flag}); },
   readA:() => { const m = msgOf(S.sel); if (m) setFlags(m, {unread:!m.unread}); },
   pin:() => { const m = msgOf(S.sel); if (m) { m.pin = !m.pin; guard(api('set_pin', m.id, m.pin)); } },
-  moveMenu:el => { const m = msgOf(S.sel), r = el.getBoundingClientRect(); if (m) showMenu(r.left, r.bottom + 4, [...[...FOLDERS.filter(f => f !== 'drafts'), ...customFolders(m.acc).map(n => '@'+n)].map(f => ['move', f, folderIcon(f), folderName(f)]), ['moveNew', '', I.check, t('newFolder') + '…']]); },
+  moveMenu:el => { const m = msgOf(S.sel), r = el.moveAt || el.getBoundingClientRect(); if (m) showMenu(r.left, r.bottom + 4, [...[...FOLDERS.filter(f => f !== 'drafts'), ...customFolders(m.acc).map(n => '@'+n)].map(f => ['move', f, folderIcon(f), folderName(f)]), ['moveNew', '', I.check, t('newFolder') + '…']]); },
+  moveHere:() => ACTIONS.moveMenu({moveAt:menuPoint}),
   moveNew:() => { const m = msgOf(S.sel); if (m) askFolder({acc:m.acc, onDone:folder => moveMsg(m.id, folder)}); },
-  newFolder:el => askFolder({acc:el.dataset.v, onDone:(folder, acc) => { Object.assign(S, {view:'mail', acc, folder, sel:null, q:''}); S.closed[acc] = false; render(); }}),
+  newFolder:el => askFolder({acc:el.dataset.v, onDone:(folder, acc) => { Object.assign(S, {view:'mail', acc, folder, where:'account', current:acc, sel:null, q:''}); savePanel(); render(); }}),
   delFolder:async el => {
     const {acc, v} = el.dataset;
     if (!confirm(t('confirmFolder'))) return;
     const st = await guard(api('delete_folder', acc, v));
     if (!st) return;
     setState(st);
-    if (S.folder === v && S.acc === acc) Object.assign(S, {folder:'inbox', sel:null});
+    if (S.folder === v && S.acc === acc) Object.assign(S, {folder:'inbox', where:'account', sel:null});
   },
   sync:() => { sync(true); },
   images:() => loadBody(S.sel, true),
@@ -566,7 +659,7 @@ const ACTIONS = {
     const st = await guard(api('remove_account', el.dataset.id));
     if (!st) return;
     setState(st);
-    if (S.acc === el.dataset.id) Object.assign(S, {acc:'all', folder:'inbox'});
+    if (S.acc === el.dataset.id) Object.assign(S, {acc:'all', folder:'inbox', where:'common'});
     S.sel = null;
     /* an unfinished message from another account stays */
     if (S.compose?.from.startsWith(el.dataset.id + '|')) S.compose = null;
@@ -576,7 +669,20 @@ const ACTIONS = {
   addAlias:() => { S.form.aliases.push({name:'', email:''}); renderDlg(); $(`[data-f="aliases.${S.form.aliases.length-1}.name"]`).focus(); },
   removeAlias:el => { S.form.aliases.splice(Number(el.dataset.v), 1); renderDlg(); },
   advanced:() => { S.form.advanced = !S.form.advanced; renderDlg(); },
-  cancelForm:() => openDlg('accounts'),
+  cancelForm:() => { if (S.form.waiting) api('oauth_cancel'); openDlg('accounts'); },
+  msSignIn:async () => {
+    detectProvider();
+    const f = S.form;
+    if (!isMail(f.email)) return toast(t('fill'));
+    const a = formAccount();
+    f.waiting = true; renderDlg();
+    try { await api('oauth_sign_in', a); f.signed = a.email.toLowerCase(); }
+    catch (e) { toast(errText(e)); }
+    finally { f.waiting = false; if (S.form === f) renderDlg(); }
+  },
+  msCancel:() => api('oauth_cancel'),
+  accColour:el => { S.form.color = el.dataset.v || freeColor(S.form.id); renderDlg(); },
+  openHelp:el => api('open_help', el.dataset.v),
   test:async () => {
     if (!aliasesValid()) return toast(t('badAlias'));
     const a = formAccount();
@@ -591,9 +697,12 @@ const ACTIONS = {
     if (!aliasesValid()) return toast(t('badAlias'));
     const isNew = S.form.isNew;
     let st;
-    try { st = await api('save_account', formAccount(), S.form.pass); }
+    const a = formAccount();
+    try { st = await api('save_account', a, S.form.pass); }
     catch (e) { return toast(errText(e)); }
-    setState(st); openDlg('accounts'); render();
+    setState(st);
+    if (isNew) { S.current = a.id; savePanel(); }
+    openDlg('accounts'); render();
     if (isNew) closeDlg();
     sync(true);
   },
@@ -621,6 +730,22 @@ const ACTIONS = {
     const enc = $('#enc').checked, pw = $('#withpw').checked, phrase = $('#phrase').value;
     if ((enc || pw) && phrase.length < 8) return toast(t('e_shortpass'));
     if (await guard(api('export_file', enc || pw ? phrase : '', pw))) toast(t('exported'));
+  },
+  tbStart:async () => { openDlg('backup'); await ACTIONS.tbScan(); },
+  tbScan:async () => { const r = await guard(api('thunderbird_scan')); if (r) { S.tb = r; renderDlg(); $('#tb')?.scrollIntoView(); } },
+  tbPick:async () => {
+    const r = await guard(api('pick_thunderbird'));
+    if (!r) return;
+    S.tb = [...(S.tb || []).filter(p => !r.some(x => x.index === p.index)), ...r];
+    renderDlg(); $('#tb')?.scrollIntoView();
+  },
+  tbImport:async el => {
+    const box = el.closest('.tb'), what = {};
+    for (const c of box.querySelectorAll('input[data-tb]')) what[c.dataset.tb] = c.checked;
+    el.disabled = true; el.textContent = t('tbBusy');
+    const r = await guard(api('thunderbird_import', Number(el.dataset.v), what, box.querySelector('select')?.value || ''));
+    if (!r) return renderDlg();
+    setState(r.state); S.tb = null; S.tbDone = r; schedule(); render(); renderDlg(); $('#tb')?.scrollIntoView();
   },
   import:async () => {
     const r = await guard(api('import_file', $('#phrase').value, S.importPath || ''));
@@ -676,7 +801,9 @@ document.addEventListener('mousedown', e => { if (e.target.closest('.fmt button,
 document.addEventListener('contextmenu', e => {
   const row = e.target.closest('.msg'); if (!row || S.compose) return;
   e.preventDefault(); S.sel = row.dataset.id; render(); loadBody(S.sel);
-  showMenu(e.clientX, e.clientY, [['reply','',I.reply,t('reply')],['forward','',I.forward,t('forward')],['printMail','print',I.print,t('printDo')],['printMail','pdf',I.print,t('printPdf')],['readA','',I.open,t('readA')],['flag','',I.flag,t('flag')],['pin','',I.pin,t('pin')],['ruleFrom','',I.list,t('ruleFrom')],['arch','',I.archive,t('arch')],['junkA','',I.junk,t('junkA')],['del','',I.trash,t('del')]]);
+  const m = msgOf(S.sel), away = m && !m.draft && m.folder !== 'inbox';
+  menuPoint = {left:e.clientX, bottom:e.clientY};
+  showMenu(e.clientX, e.clientY, [...(away ? [['move','inbox',I.inbox,t(m.folder === 'junk' ? 'notJunk' : 'toInbox')]] : []),['reply','',I.reply,t('reply')],['forward','',I.forward,t('forward')],['printMail','print',I.print,t('printDo')],['printMail','pdf',I.print,t('printPdf')],['readA','',I.open,t('readA')],['flag','',I.flag,t('flag')],['pin','',I.pin,t('pin')],['ruleFrom','',I.list,t('ruleFrom')],['arch','',I.archive,t('arch')],...(m?.folder === 'junk' ? [] : [['junkA','',I.junk,t('junkA')]]),...(m && !m.draft ? [['moveHere','',I.folder,t('move') + '…']] : []),['del','',I.trash,t('del')]]);
 });
 let searchTimer;
 document.addEventListener('input', e => {
@@ -698,6 +825,7 @@ document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.r && el.tagName === 'SELECT') ruleInput(el);
   else if (el.dataset.f === 'email') detectProvider();
+  else if (el.type === 'color' && el.dataset.f) renderDlg();
   else if (el.dataset.c === 'from') { S.compose.from = el.value; $('#via').innerHTML = via(S.compose.from); placeSignature($('#read .editor'), identity(el.value), S.compose.isReply); refreshCrypto(); }
   else if (el.dataset.fmt) { applyFormat(el.dataset.fmt, el.value); el.selectedIndex = 0; }
   else if (['sign','encrypt','method'].includes(el.dataset.c) && S.compose) { S.compose[el.dataset.c] = el.type === 'checkbox' ? el.checked : el.value; refreshCrypto(); }
@@ -715,15 +843,40 @@ document.addEventListener('paste', e => {
   if (!e.target.closest?.('.editor')) return;
   e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
 });
+/* a message dragged from the list onto a folder of the same mailbox */
+const MESSAGE = 'application/x-piesok-message';
+let dragged = null;
+document.addEventListener('dragstart', e => {
+  const row = e.target.closest?.('.msg'); if (!row) return;
+  dragged = row.dataset.id;
+  e.dataTransfer.setData(MESSAGE, dragged); e.dataTransfer.effectAllowed = 'move';
+});
+function folderTarget(e){
+  if (![...e.dataTransfer.types].includes(MESSAGE)) return null;
+  const el = e.target.closest?.('.folder[data-a=folder]'), m = dragged && msgOf(dragged);
+  if (!el || !m || m.draft) return null;
+  const {acc, v} = el.dataset;
+  return (acc === 'all' || acc === m.acc) && v !== 'drafts' && v !== 'flagged' && v !== m.folder ? el : null;
+}
+const markTarget = el => { for (const x of document.querySelectorAll('.folder.droptarget')) if (x !== el) x.classList.remove('droptarget'); el?.classList.add('droptarget'); };
+document.addEventListener('dragenter', e => {
+  const line = dragged && e.target.closest?.('.more');
+  if (line && !line.dataset.open) { S.more[line.dataset.v] = true; render(); }
+});
+document.addEventListener('dragend', () => { dragged = null; markTarget(null); });
 document.addEventListener('drop', e => {
   e.preventDefault();  // the window never opens what is dropped on it
+  const folder = folderTarget(e);
+  markTarget(null);
+  if (folder) return void moveMsg(dragged, folder.dataset.v);
   $('.compose')?.classList.remove('dropping');
   if (takesFiles(e)) dropFiles([...e.dataTransfer.files]);
 });
 document.addEventListener('dragover', e => {
   e.preventDefault();
-  const yes = takesFiles(e);
-  e.dataTransfer.dropEffect = yes ? 'copy' : 'none';
+  const yes = takesFiles(e), folder = folderTarget(e);
+  markTarget(folder);
+  e.dataTransfer.dropEffect = folder ? 'move' : yes ? 'copy' : 'none';
   if (yes) $('.compose')?.classList.add('dropping');
 });
 document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('.compose')?.classList.remove('dropping'); });
@@ -755,5 +908,10 @@ new QWebChannel(qt.webChannelTransport, async channel => {
   setState(await api('state'));
   render(); schedule();
   await api('ready');
+  // first start: is there another mail program to take the settings from?
+  if (!S.accounts.length) api('thunderbird_scan').then(found => {
+    S.found = [...new Set(found.flatMap(p => p.accounts.map(a => a.email)))];
+    render();
+  }).catch(() => {});
   sync(false);
 });

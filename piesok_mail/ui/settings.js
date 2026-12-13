@@ -1,7 +1,7 @@
 /* Settings dialog: accounts, rules, appearance, language, export/import, folders. */
 const secName = s => s === 'ssl' ? 'SSL/TLS' : s === 'starttls' ? 'STARTTLS' : '⚠';
 function openDlg(tab, form=null){ if (tab === 'encryption') S.ck = null; S.dlg = tab; S.form = form; S.rule = null; $('#menu').innerHTML = ''; renderDlg(); }
-function closeDlg(){ S.dlg = S.form = S.rule = null; $('#overlay').innerHTML = ''; }
+function closeDlg(){ if (S.form?.waiting) api('oauth_cancel'); S.dlg = S.form = S.rule = S.tb = S.tbDone = null; $('#overlay').innerHTML = ''; }
 function renderDlg(){
   if (!S.dlg) return;
   const nav = [['accounts',I.mail,'accounts'],['signatures',I.pen,'signatures'],['images',I.image,'images'],['encryption',I.lock,'encryption'],['rules',I.list,'rules'],['appearance',I.sun,'appearance'],['language',I.people,'language'],['backup',I.archive,'backup']];
@@ -27,6 +27,7 @@ const dlgLook = () => title(t('appearance')) +
    <div class="opt"><b>${t('colors')}</b><div style="display:flex;gap:12px">${Object.entries(PALS).map(([k,g]) => `<button class="swatch ${S.prefs.palette === k ? 'on' : ''}" style="--grad-own:linear-gradient(135deg,${g});background:linear-gradient(135deg,${g})" data-a="pref" data-k="palette" data-v="${k}" title="${k}"></button>`).join('')}</div></div>
    <div class="opt"><b>${t('density')}</b>${seg('density', [['comfy',t('comfy')],['compact',t('compact')]])}</div>
    <div class="opt"><b>${t('pane')}</b>${seg('pane', [['right',t('right')],['bottom',t('bottom')]])}</div>
+   <div class="opt"><b>${t('onclose')}</b>${seg('onclose', [['tray',t('toTray')],['quit',t('toQuit')]])}</div>
    <div class="opt"><b>${t('interval')}</b>${seg('interval', [['0',t('never')],['1','1 '+t('min')],['5','5 '+t('min')],['15','15 '+t('min')]])}</div>`;
 const dlgLang = () => title(t('language')) + seg('lang', [['en','English'],['sk','Slovenčina']]);
 const dlgBackup = () => title(t('backup')) +
@@ -34,7 +35,34 @@ const dlgBackup = () => title(t('backup')) +
    <input class="in" type="password" id="phrase" placeholder="${t('phrase')}" autocomplete="new-password" style="max-width:340px">
    <label class="check"><input type="checkbox" id="withpw">${t('withPw')}</label>
    <div class="note">${t('noPw')}</div><button class="btn primary" data-a="export">${t('expB')}</button>
-   <h3 style="margin-top:28px">${t('impT')}</h3><p>${t('impD')}</p><div class="row"><button class="btn" data-a="import">${t('impB')}</button></div>`;
+   <h3 style="margin-top:28px">${t('impT')}</h3><p>${t('impD')}</p><div class="row"><button class="btn" data-a="import">${t('impB')}</button></div>` + tbSection();
+
+/* ---------- import from Thunderbird ---------- */
+function tbSection(){
+  const check = (key, label, count) => `<label class="check"><input type="checkbox" data-tb="${key}" ${count ? 'checked' : 'disabled'}>${label}</label>`;
+  const profile = p => {
+    const fresh = p.accounts.filter(a => !a.exists).length;
+    const own = [...new Set([...S.accounts, ...p.accounts].map(a => a.email))];
+    return `<div class="acc-card tb"><div class="grow"><b>${esc(p.name)}</b>
+      ${p.accounts.map(a => `<small>${esc(a.email)} · ${a.protocol.toUpperCase()}${a.exists ? ' · ' + t('tbExists') : ''}${a.oauth ? ' · ' + t('tbOauth') : ''}</small>`).join('')}
+      ${check('accounts', `${t('tbAccounts')} (${fresh})`, fresh)}
+      ${check('contacts', `${t('people')} (${p.contacts})`, p.contacts)}
+      ${check('filters', `${t('rules')} (${p.filters})`, p.filters)}
+      ${check('mail', `${t('tbMail')} (${p.folders} · ${esc(p.localSize)})`, p.folders)}
+      ${p.folders && own.length ? `<label class="check"><span>${t('tbLocalTo')}</span><select class="in">${own.map(e => `<option>${esc(e)}</option>`).join('')}</select></label>` : ''}
+      ${p.maildir ? `<small>${t('tbMaildir')}</small>` : ''}
+      <div class="row"><button class="btn primary" data-a="tbImport" data-v="${p.index}">${t('tbImportB')}</button></div></div></div>`;
+  };
+  const r = S.tbDone, lines = !r ? [] : [
+    `${t('imported')}: ${r.accounts}`, `${t('tbContactsDone')}: ${r.contacts}`, `${t('tbRulesDone')}: ${r.rules}`, `${t('tbMailDone')}: ${r.messages}`,
+    r.accounts > r.signin.length ? t('tbPasswords') : '', r.signin.length ? `${t(S.msReady ? 'tbSignin' : 'msNotReady')}: ${r.signin.join(', ')}` : '', r.oauth.length ? `${t('tbOauthDone')}: ${r.oauth.join(', ')}` : '',
+    r.smtpUser.length ? `${t('tbSmtpUser')}: ${r.smtpUser.join(', ')}` : '', r.skippedRules ? `${t('tbSkipped')}: ${r.skippedRules}` : '',
+    r.older ? `${t('tbOlder')}: ${r.older}` : '', r.failed ? `${t('tbFailed')}: ${r.failed}` : '', r.noAccount ? t('tbNoAccount') : ''];
+  return `<h3 style="margin-top:28px" id="tb">${t('tbT')}</h3><p>${t('tbD')}</p>
+    <div class="row"><button class="btn" data-a="tbScan">${t('tbFind')}</button><button class="btn" data-a="tbPick">${t('tbFolder')}</button></div>
+    ${S.tb ? S.tb.map(profile).join('') || `<p>${t('tbNone')}</p>` : ''}
+    ${lines.length ? `<div class="note">${lines.filter(Boolean).map(esc).join('<br>')}</div>` : ''}`;
+}
 
 /* ---------- signatures ---------- */
 function dlgSignatures(){
@@ -64,19 +92,38 @@ const dlgImages = () => title(t('images')) + `<p class="al-d">${t('imagesD')}</p
     || `<p>${t('noAccounts')}</p>`) + `<div class="note">${t('imagesNote')}</div>`;
 
 /* ---------- account form ---------- */
+/* the first colour no other mailbox has */
+const freeColor = own => PALETTE.find(c => !S.accounts.some(a => a.id !== own && a.color.toLowerCase() === c)) || PALETTE[S.accounts.length % PALETTE.length];
+const colorRow = f => `<div class="wide colour-row"><span>${t('accColour')}</span><div class="acolours">
+  ${PALETTE.map(c => `<button type="button" class="${f.color.toLowerCase() === c ? 'on' : ''}" style="background:${c}" data-a="accColour" data-v="${c}" title="${c}" aria-label="${c}"></button>`).join('')}
+  <input type="color" data-f="color" value="${esc(f.color)}" title="${t('colourOwn')}" aria-label="${t('colourOwn')}">
+  <button type="button" class="btn" data-a="accColour" data-v="">${t('colourAuto')}</button></div></div>`;
 function blankForm(provider='websupport', keep={}){
-  const p = PRESETS[provider], protocol = keep.protocol || 'imap', srv = a => ({host:a[0], security:a[1], port:a[2]});
-  return Object.assign({id:'', provider, email:'', label:p.name, name:'', user:'', protocol, color:p.color, aliases:[], folders:[],
+  const p = PRESETS[provider], protocol = p[keep.protocol] ? keep.protocol : 'imap', srv = a => ({host:a[0], security:a[1], port:a[2]});
+  return Object.assign({id:'', provider, email:'', label:p.name, name:'', user:'', protocol, color:freeColor(), aliases:[], folders:[],
     incoming:srv(p[protocol]), outgoing:srv(p.smtp), signature:'', sigReply:false, pass:'', isNew:true, advanced:false}, keep);
 }
 function setProvider(k){
   const f = S.form;
-  const keep = {id:f.id, isNew:f.isNew, name:f.name, email:f.email, user:f.user, protocol:f.protocol, aliases:f.aliases, folders:f.folders, signature:f.signature, sigReply:f.sigReply, pass:f.pass, advanced:f.advanced};
+  const keep = {id:f.id, color:f.color, isNew:f.isNew, name:f.name, email:f.email, user:f.user, protocol:f.protocol, aliases:f.aliases, folders:f.folders, signature:f.signature, sigReply:f.sigReply, pass:f.pass, advanced:f.advanced};
   if (f.label && f.label !== PRESETS[f.provider]?.name) keep.label = f.label;
-  S.form = blankForm(k, keep); renderDlg();
+  if (k === 'icloud' && keep.user === keep.email && !/@(icloud|me|mac)\.com$/i.test(keep.email)) keep.user = '';
+  S.form = blankForm(k, keep); S.form.protocol = PRESETS[k][keep.protocol] ? keep.protocol : 'imap'; renderDlg();
 }
+const MS_HOME = /@(outlook|hotmail|live|msn)\.[a-z.]+$/i;  // personal addresses; companies send through another server
+const msUnsupported = f => !S.msReady && (f.provider === 'microsoft' || MS_HOME.test(f.email));
+// offered only when sign-in can work, or for a mailbox which already is of this kind
+const providers = f => Object.entries(PRESETS).filter(([k]) => k !== 'microsoft' || S.msReady || f.provider === 'microsoft');
 function detectProvider(){
   const f = S.form;
+  if (f.isNew && f.provider !== 'icloud' && /@(icloud|me|mac)\.com$/i.test(f.email)) { setProvider('icloud'); $('[data-f=pass]')?.focus(); }
+  if (S.msReady && f.isNew && f.provider !== 'microsoft' && MS_HOME.test(f.email)) setProvider('microsoft');
+  // without an application ID there is no sign-in: say so as soon as such an address is typed
+  const note = $('#msNote'); if (note) note.hidden = !msUnsupported(S.form);
+  if (S.form.provider === 'microsoft' && /^(smtp-mail\.outlook|smtp\.office365)\.com$/.test(S.form.outgoing.host)) {
+    const host = MS_HOME.test(S.form.email) ? 'smtp-mail.outlook.com' : 'smtp.office365.com';
+    if (S.form.outgoing.host !== host) { S.form.outgoing.host = host; renderDlg(); }
+  }
   if (f.isNew && f.provider !== 'gmail' && /@(gmail|googlemail)\.com$/i.test(f.email)) { setProvider('gmail'); $('[data-f=pass]')?.focus(); }
 }
 function accountForm(){
@@ -88,17 +135,21 @@ function accountForm(){
   const line = (k, proto) => `${proto} ${esc(f[k].host)}:${f[k].port} ${secName(f[k].security)}`;
   return title(f.isNew ? t('addAccount') : esc(f.label)) +
     `<div class="form">
-      <label class="wide">${t('provider')}<span class="pick"><i style="background:${p.color}"></i>${sel('provider', Object.entries(PRESETS).map(([k,v]) => [k, v.name || t('manual')]))}</span></label>
-      ${p.hint ? `<div class="note wide">${t(p.hint)}</div>` : ''}
-      ${inp('email',t('login'),'email')}${inp('pass', f.provider === 'gmail' ? t('appPass') : t('pass'), 'password', '', f.isNew ? '' : t('passKeep'))}
+      <label class="wide">${t('provider')}<span class="pick"><i style="background:${esc(f.color)}"></i>${sel('provider', providers(f).map(([k,v]) => [k, v.name || t('manual')]))}</span></label>
+      <div class="note warn wide" id="msNote" ${msUnsupported(f) ? '' : 'hidden'}>${t('msNotReady')}</div>
+      ${p.hint && (f.provider !== 'microsoft' || S.msReady) ? `<div class="note wide">${t(p.hint)}</div>` : ''}${appPasswordGuide(f)}
+      ${inp('email',t(f.provider === 'icloud' ? 'icEmail' : 'login'),'email')}${f.provider === 'microsoft' ? signInBox() : inp('pass', ['gmail','icloud'].includes(f.provider) ? t('appPass') : t('pass'), 'password', '', f.isNew ? '' : t('passKeep'))}
+      ${f.provider === 'icloud' ? inp('user', t('icUser'), 'email', 'wide', 'meno@icloud.com') : ''}
+      ${f.provider === 'icloud' && f.user && !/@(icloud|me|mac)\.com$/i.test(f.user) ? `<div class="note warn wide">${t('icWrong')}</div>` : ''}
       ${inp('name',t('name'))}${inp('label',t('label'))}
+      ${colorRow(f)}
     </div>
     ${f.provider === 'custom' ? '' : `<div class="auto">${I.check}<div><b>${t('autoSet')}</b><small>${line('incoming', f.protocol.toUpperCase())}<br>${line('outgoing', 'SMTP')}</small></div>
       <button class="btn" data-a="advanced">${open ? t('hideAdv') : t('showAdv')}</button></div>`}
     ${open ? `<div class="form">
-      <label class="wide">${t('protocol')}${sel('protocol', [['imap','IMAP'],['pop3','POP3']])}</label>
+      <label class="wide">${t('protocol')}${sel('protocol', f.provider === 'icloud' ? [['imap','IMAP']] : [['imap','IMAP'],['pop3','POP3']])}</label>
       <h4>${t('incoming')}</h4>${srv('incoming')}<h4>${t('outgoing')}</h4>${srv('outgoing')}
-      ${inp('user',t('user'),'text','wide')}</div>` : ''}
+      ${f.provider === 'icloud' ? '' : inp('user',t('user'),'text','wide')}</div>` : ''}
     <h4 class="al-h">${t('aliases')}</h4><p class="al-d">${t('aliasD')}</p>
     ${f.aliases.map((x,n) => `<div class="al-row">${inp(`aliases.${n}.name`,t('aliasName'))}${inp(`aliases.${n}.email`,t('email'),'email')}<button class="btn danger" data-a="removeAlias" data-v="${n}" title="${t('remove')}">${I.trash}</button></div>`).join('')}
     <button class="btn" data-a="addAlias">+ ${t('addAlias')}</button>
@@ -107,12 +158,28 @@ function accountForm(){
     <div class="note">${t('passStore')}</div>
     <div class="row"><button class="btn primary" data-a="saveAccount">${t('save')}</button><button class="btn" data-a="test">${t('test')}</button><button class="btn" data-a="cancelForm">${t('cancel')}</button></div>`;
 }
+/* how to get the password Gmail and iCloud want instead of the usual one */
+function appPasswordGuide(f){
+  const steps = {gmail:['gm1','gm2','gm3','gm4'], icloud:['ic1','ic2','ic3','ic4','ic5','ic6','ic7']}[f.provider];
+  if (!steps) return '';
+  return `<details class="guide wide" ${f.isNew ? 'open' : ''}><summary>${t(f.provider === 'gmail' ? 'gmGuide' : 'icGuide')}</summary>
+    <ol>${steps.map(k => `<li>${t(k)}</li>`).join('')}</ol>
+    <button type="button" class="btn" data-a="openHelp" data-v="${f.provider}">${t(f.provider === 'gmail' ? 'gmOpen' : 'icOpen')}</button></details>`;
+}
+function signInBox(){
+  const f = S.form;
+  if (!S.msReady) return '';  // the note above says why
+  const done = f.signed && f.signed === f.email.toLowerCase();
+  return `<div class="wide"><div class="row">${f.waiting
+    ? `<span>${t('msWaiting')}</span><button class="btn" data-a="msCancel">${t('cancel')}</button>`
+    : `<button class="btn primary" data-a="msSignIn">${t(done || !f.isNew ? 'msAgain' : 'msSignIn')}</button>${done ? `<b>${I.check} ${t('msDone')}</b>` : ''}`}</div></div>`;
+}
 function formInput(el){
   const f = S.form, path = el.dataset.f.split('.'), key = path.pop(), obj = path.reduce((o,k) => o[k], f);
   if (el.dataset.f === 'provider') return setProvider(el.value);
   const before = f.email;
   obj[key] = el.value;
-  if (el.dataset.f === 'email' && (f.user === before || !f.user)) { f.user = el.value; const u = $('[data-f=user]'); if (u) u.value = el.value; }
+  if (el.dataset.f === 'email' && (f.user === before || !f.user) && (f.provider !== 'icloud' || /@(icloud|me|mac)\.com$/i.test(el.value))) { f.user = el.value; const u = $('[data-f=user]'); if (u) u.value = el.value; }
   if (el.tagName !== 'SELECT') return;
   if (key === 'security') obj.port = PORTS[path[0] === 'outgoing' ? 'smtp' : f.protocol][el.value];
   if (key === 'protocol') { const [host, security, port] = PRESETS[f.provider][el.value]; f.incoming = {host:host || f.incoming.host, security, port}; }
@@ -120,7 +187,8 @@ function formInput(el){
 }
 /* what gets sent to the application: the form without the password and UI flags */
 function formAccount(){
-  const {pass, isNew, advanced, ...a} = S.form;
+  const {pass, isNew, advanced, signed, waiting, ...a} = S.form;
+  a.auth = a.provider === 'microsoft' ? 'microsoft' : 'password';
   a.aliases = a.aliases.filter(x => x.name || x.email);
   if (!a.id) a.id = S.form.id = 'a' + Math.random().toString(16).slice(2,14);
   if (!a.user) a.user = a.email;

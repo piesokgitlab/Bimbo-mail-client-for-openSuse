@@ -3,7 +3,7 @@ import json
 import threading
 import time
 
-from . import mail, secrets
+from . import mail, oauth, secrets
 from .config import FOLDERS, clean_folder_name
 
 LIMIT = 300  # newest messages kept per folder
@@ -26,9 +26,9 @@ class Engine:
         return a
 
     def password(self, acc):
-        value = secrets.get_password(acc["id"])
+        value = oauth.credential(acc, secrets.get_password(acc["id"]), lambda s: secrets.set_password(acc["id"], s))
         if value is None:
-            raise mail.MailError("nopassword", acc["email"])
+            raise mail.MailError("signin" if acc["auth"] == "microsoft" else "nopassword", acc["email"])
         return value
 
     def imap(self, acc):
@@ -69,7 +69,9 @@ class Engine:
     def _sync_imap(self, acc):
         conn = self.imap(acc)
         conn.map = conn.folders()
-        acc["folders"] = sorted((k[1:] for k in conn.map if k.startswith("@")), key=str.lower)
+        # folders with mail that exists only here (imported) stay listed although the server has none of them
+        local = set(self.store.local_folders(acc["id"]))
+        acc["folders"] = sorted(local | {k[1:] for k in conn.map if k.startswith("@")}, key=str.lower)
         self.settings.save()
         # folders that disappeared on the server
         for row in self.store.all("SELECT DISTINCT folder FROM messages WHERE acc=? AND uid IS NOT NULL", (acc["id"],)):

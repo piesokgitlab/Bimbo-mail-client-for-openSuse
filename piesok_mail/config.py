@@ -6,16 +6,19 @@ import secrets as token
 import threading
 from pathlib import Path
 
+from .oauth import HOSTS as MICROSOFT_HOSTS
 from .sanitize import clean_html
 
 FOLDERS = ["inbox", "drafts", "sent", "archive", "junk", "trash"]
+# one colour per mailbox, chosen so that neighbours are easy to tell apart (the same list is in ui/data.js)
+PALETTE = ["#0ea5e9", "#8b5cf6", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#3b82f6", "#14b8a6", "#84cc16", "#f97316"]
 MAIL_RE = re.compile(r"[^@\s<>,;\"\x00-\x1f\x7f]+@[^@\s<>,;\"\x00-\x1f\x7f]+\.[^@\s<>,;\"\x00-\x1f\x7f]+")
 ID_RE = re.compile(r"[\w-]{1,40}")
-PROVIDERS = ("websupport", "webhouse", "gmail", "custom")
+PROVIDERS = ("websupport", "webhouse", "gmail", "icloud", "microsoft", "custom")
 PREFS = {"lang": ["en", "sk"], "theme": ["light", "color", "black", "system"],
          "palette": ["aurora", "ocean", "sunset", "emerald", "berry"], "density": ["comfy", "compact"],
-         "pane": ["right", "bottom"], "interval": ["0", "1", "5", "15"]}
-DEFAULT_PREFS = {"lang": "en", "theme": "system", "palette": "aurora", "density": "comfy", "pane": "right", "interval": "5"}
+         "pane": ["right", "bottom"], "interval": ["0", "1", "5", "15"], "onclose": ["tray", "quit"]}
+DEFAULT_PREFS = {"lang": "en", "theme": "system", "palette": "aurora", "density": "comfy", "pane": "right", "interval": "5", "onclose": "tray"}
 
 
 def data_dir():
@@ -98,12 +101,15 @@ def clean_account(a):
         if name and name not in folders:
             folders.append(name)
     color = a.get("color")
+    microsoft = a.get("auth") == "microsoft" and all(
+        s["host"].lower() in MICROSOFT_HOSTS and s["security"] != "none" for s in (incoming, outgoing))
     return {
         "id": a["id"] if isinstance(a.get("id"), str) and ID_RE.fullmatch(a["id"]) else new_id("a"),
         "provider": a.get("provider") if a.get("provider") in PROVIDERS else "custom", "email": a["email"],
         "label": _text(a.get("label"), a["email"]), "name": _text(a.get("name")),
         "user": _text(a.get("user"), a["email"]),
         "protocol": "pop3" if a.get("protocol") == "pop3" else "imap",
+        "auth": "microsoft" if microsoft else "password",
         "color": color if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "#8b5cf6",
         "incoming": incoming, "outgoing": outgoing, "aliases": aliases, "folders": folders,
         "signature": clean_signature(a.get("signature")), "sigReply": a.get("sigReply") is True,
@@ -141,6 +147,28 @@ def clean_rule(r):
             "conds": conds, "actions": actions}
 
 
+def free_color(accounts):
+    used = {a["color"].lower() for a in accounts}
+    return next((c for c in PALETTE if c not in used), PALETTE[len(accounts) % len(PALETTE)])
+
+
+def clean_panel(panel, accounts):
+    """The side panel: which mailbox it shows and the folders pinned as favourites."""
+    panel = panel if isinstance(panel, dict) else {}
+    ids = {a["id"] for a in accounts}
+    favorites = []
+    for f in _list(panel.get("favorites"))[:200]:
+        acc, folder = (f.get("acc"), f.get("folder")) if isinstance(f, dict) else (None, None)
+        if not (isinstance(acc, str) and acc in ids and isinstance(folder, str)):
+            continue
+        entry = {"acc": acc, "folder": folder}
+        known = folder in FOLDERS or (folder.startswith("@") and _text(folder[1:]) == folder[1:] != "")
+        if known and entry not in favorites:
+            favorites.append(entry)
+    account = panel.get("account")
+    return {"account": account if isinstance(account, str) and account in ids else "", "favorites": favorites}
+
+
 def clean_prefs(p, base=None):
     out = dict(base or DEFAULT_PREFS)
     for key, allowed in PREFS.items():
@@ -166,6 +194,7 @@ class Settings:
         self.prefs = clean_prefs(data.get("preferences"))
         self.accounts = [a for a in map(clean_account, _list(data.get("accounts"))) if a]
         self.rules = [r for r in map(clean_rule, _list(data.get("rules"))) if r]
+        self.panel = clean_panel(data.get("panel"), self.accounts)
 
     def save(self):
         with self._lock:
@@ -175,7 +204,8 @@ class Settings:
         tmp = self.path.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"preferences": self.prefs, "accounts": self.accounts, "rules": self.rules}, f, ensure_ascii=False, indent=2)
+            json.dump({"preferences": self.prefs, "accounts": self.accounts, "rules": self.rules,
+                       "panel": self.panel}, f, ensure_ascii=False, indent=2)
         os.replace(tmp, self.path)
 
     def account(self, acc_id):

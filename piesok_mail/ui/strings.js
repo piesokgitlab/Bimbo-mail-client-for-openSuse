@@ -55,14 +55,15 @@ Object.assign(STRINGS, {
   needPass:['The file is encrypted. Enter its passphrase above and press the button again.','Súbor je šifrovaný. Zadajte hore jeho heslo a stlačte tlačidlo znova.'],
   missingPw:['Accounts without a password (edit them and fill it in)','Schránky bez hesla (upravte ich a doplňte ho)'],
   e_keyring:['The password wallet (KWallet) is not available','Peňaženka s heslami (KWallet) nie je dostupná'],
-  e_auth:['Sign-in failed: check the address and password','Prihlásenie zlyhalo: skontrolujte adresu a heslo'], e_tls:['The secure connection could not be verified','Zabezpečené pripojenie sa nepodarilo overiť'],
+  e_auth:['Sign-in failed: check the address and password. Gmail and iCloud need an app password (guide: Settings → Accounts → Edit)','Prihlásenie zlyhalo: skontrolujte adresu a heslo. Gmail a iCloud potrebujú heslo aplikácie (návod: Nastavenia → Schránky → Upraviť)'], e_tls:['The secure connection could not be verified','Zabezpečené pripojenie sa nepodarilo overiť'],
   e_connect:['Cannot connect to the server','Nedá sa pripojiť k serveru'], e_smtp:['The outgoing server rejected the request','Server odchádzajúcej pošty požiadavku odmietol'],
   e_server:['The mail server reported an error','Poštový server ohlásil chybu'], e_recipients:['Enter valid recipient addresses','Zadajte platné adresy príjemcov'],
   e_sender:['The sender address is no longer configured','Adresa odosielateľa už nie je nastavená'], e_nopassword:['Enter the password for this account','Zadajte heslo k tejto schránke'],
+  e_signin:['Sign in with Microsoft (Settings → Accounts → Edit)','Prihláste sa cez Microsoft (Nastavenia → Schránky → Upraviť)'], e_signincancel:['Sign-in was not finished','Prihlásenie nebolo dokončené'], e_nooauth:['Sign-in with Microsoft is not available in this version yet','Prihlásenie cez Microsoft v tejto verzii ešte nie je k dispozícii'],
   e_duplicate:['This account already exists','Táto schránka už existuje'], e_fields:['Fill in a valid e-mail, servers and ports','Vyplňte platný e-mail, servery a porty'],
   e_toobig:['Attachments are larger than 35 MB','Prílohy sú väčšie než 35 MB'], e_gone:['The message is no longer there','Správa už neexistuje'],
   e_foldername:['This folder name cannot be used','Tento názov priečinka sa nedá použiť'], e_subfolders:['Delete the subfolders first','Najprv odstráňte podpriečinky'],
-  e_notempty:['The folder could not be emptied','Priečinok sa nepodarilo vyprázdniť'], e_badfile:['This file cannot be imported','Tento súbor sa nedá importovať'],
+  e_notempty:['The folder could not be emptied','Priečinok sa nepodarilo vyprázdniť'], e_badfile:['This file cannot be imported','Tento súbor sa nedá importovať'], e_notprofile:['This folder is not a Thunderbird profile (no prefs.js)','Tento priečinok nie je profil Thunderbirdu (chýba prefs.js)'],
   e_badpass:['Wrong passphrase or damaged file','Nesprávne heslo alebo poškodený súbor'], e_shortpass:['Passphrase must have at least 8 characters','Heslo musí mať aspoň 8 znakov'],
   e_attachment:['The attachment is no longer available','Príloha už nie je dostupná'], e_other:['Something went wrong','Niečo sa pokazilo']
 });

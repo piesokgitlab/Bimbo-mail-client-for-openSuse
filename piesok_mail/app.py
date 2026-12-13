@@ -22,8 +22,8 @@ def main():
         tmp = tempfile.mkdtemp(prefix="piesok-selftest-")
         os.environ["XDG_DATA_HOME"], os.environ["XDG_CONFIG_HOME"] = tmp, tmp
 
-    from PySide6.QtCore import QBuffer, QByteArray, QFile, QIODevice, QLockFile, QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
-    from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
+    from PySide6.QtCore import QBuffer, QByteArray, QDir, QFile, QIODevice, QLockFile, QObject, QRect, QSettings, Qt, QTimer, QUrl, Signal, Slot
+    from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtPrintSupport import QPrintDialog, QPrinter
     from PySide6.QtWebChannel import QWebChannel
@@ -162,17 +162,29 @@ def main():
     class Bridge(QObject):
         reply = Signal(str)
         event = Signal(str)
-        GUI = {"quit_request", "quit_now", "quit_cancel", "pick_files", "save_attachment", "open_attachment", "export_file", "import_file", "ready", "notify", "pick_key_file", "save_key_file", "print_mail"}
+        browse = Signal(str)
+        unread = Signal(int)
+        GUI = {"quit_request", "quit_now", "quit_cancel", "pick_files", "save_attachment", "open_attachment", "export_file", "import_file", "ready", "notify", "pick_key_file", "save_key_file", "print_mail", "pick_thunderbird", "open_help"}
         WORK = {"state", "messages", "search", "body", "set_flag", "set_pin", "move", "delete_forever", "create_folder",
                 "delete_folder", "save_rules", "run_rules", "save_prefs", "save_account", "remove_account", "test_account",
                 "sync", "set_signature", "set_images", "forward_files", "save_draft", "open_draft", "discard_draft", "send",
                 "crypto_state", "crypto_generate", "crypto_assign", "crypto_trust", "crypto_recipients", "crypto_inspect",
-                "crypto_import", "crypto_from_attachment", "crypto_export", "crypto_attach_key", "drop_stash", "add_data"}
+                "crypto_import", "crypto_from_attachment", "crypto_export", "crypto_attach_key", "drop_stash", "add_data",
+                "thunderbird_scan", "thunderbird_import",
+                "oauth_sign_in", "oauth_cancel", "save_panel"}
 
         def __init__(self):
             super().__init__()
             self.pool = ThreadPoolExecutor(max_workers=6)
             self.api = Api(self.send_event)
+            # sign-in runs on a worker thread, the browser must be started from this one
+            self.browse.connect(self.open_browser)
+            self.api.open_url = self.browse.emit
+            app.aboutToQuit.connect(self.api.oauth_cancel)
+
+        @Slot(str)
+        def open_browser(self, url):
+            QDesktopServices.openUrl(QUrl(url))
 
         def send_event(self, name, data):
             self.event.emit(json.dumps([name, data]))
@@ -185,6 +197,7 @@ def main():
                 code, detail = mail.describe(e)
                 text = json.dumps({"id": call_id, "ok": False, "error": {"code": code, "detail": str(detail)[:300]}})
             self.reply.emit(text)
+            self.unread.emit(self.api.store.unread_count())  # any call may have changed it
 
         @Slot(int, str, str)
         def call(self, call_id, method, args):
@@ -277,7 +290,7 @@ def main():
                 path, _ = QFileDialog.getOpenFileName(view, "Piesok Mail", str(Path.home()), "JSON (*.json)")
             if not path:
                 return None
-            if Path(path).stat().st_size > 1_000_000:
+            if Path(path).stat().st_size > 20_000_000:  # thousands of contacts fit
                 raise mail.MailError("badfile")
             try:
                 content = Path(path).read_text("utf-8")
@@ -290,6 +303,19 @@ def main():
                     raise
                 self.last_import = path
                 return {"needPass": path}
+
+        def open_help(self, which):
+            # fixed addresses only: the interface names a page, it cannot choose one
+            url = {"gmail": "https://myaccount.google.com/apppasswords", "icloud": "https://account.apple.com/"}.get(which)
+            if url:
+                self.open_browser(url)
+
+        def pick_thunderbird(self):
+            dialog = QFileDialog(view, "Thunderbird", str(Path.home()))
+            dialog.setFileMode(QFileDialog.FileMode.Directory)
+            dialog.setFilter(dialog.filter() | QDir.Filter.Hidden)  # .thunderbird is a hidden folder
+            path = dialog.selectedFiles()[0] if dialog.exec() else ""
+            return self.api.thunderbird_add_profile(path) if path else None
 
         def pick_key_file(self):
             path, _ = QFileDialog.getOpenFileName(view, "Piesok Mail", str(Path.home()),
@@ -323,7 +349,7 @@ def main():
                 event.accept()  # never hold up a logout
                 return
             event.ignore()
-            if not has_tray:
+            if not has_tray or bridge.api.settings.prefs["onclose"] == "quit":
                 quit_app()
                 return
             self.hide()  # keeps checking mail; quit from the tray menu or with Ctrl+Q
@@ -332,7 +358,7 @@ def main():
                 tray.showMessage("Piesok Mail", text("still"), app.windowIcon(), 8000)
 
     def text(key):
-        texts = {"open": ("Open Piesok Mail", "Otvoriť Piesok Mail"), "new": ("New mail", "Nová správa"),
+        texts = {"open": ("Open Piesok Mail", "Otvoriť Piesok Mail"), "new": ("New mail", "Nová správa"), "unread": ("unread", "neprečítané"),
                  "sync": ("Synchronize", "Synchronizovať"), "quit": ("Quit", "Ukončiť"),
                  "still": ("Still running here. Right-click the icon to quit.",
                            "Aplikácia beží ďalej tu. Ukončíte ju pravým tlačidlom na ikonu.")}
@@ -401,6 +427,37 @@ def main():
 
     tray = QSystemTrayIcon(app.windowIcon())
     tray.setToolTip("Piesok Mail")
+    shown = [0]
+
+    def show_unread(n):
+        if n == shown[0]:
+            return
+        shown[0] = n
+        icon = app.windowIcon()
+        if n:
+            picture = icon.pixmap(64, 64)
+            picture.setDevicePixelRatio(1)
+            painter = QPainter(picture)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            label = str(n) if n < 100 else "99+"
+            font = QFont(app.font())
+            font.setBold(True)
+            font.setPixelSize(40 if n < 10 else 34 if n < 100 else 27)
+            painter.setFont(font)
+            width = max(44, QFontMetrics(font).horizontalAdvance(label) + 10)
+            box = QRect(64 - width, 20, width, 44)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#d90429"))
+            painter.drawRoundedRect(box, 22, 22)
+            painter.setPen(QColor("white"))
+            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
+            painter.end()
+            icon = QIcon(picture)
+        tray.setIcon(icon)
+        tray.setToolTip(f"Piesok Mail – {text('unread')}: {n}" if n else "Piesok Mail")
+
+    bridge.unread.connect(show_unread)
+    show_unread(bridge.api.store.unread_count())
     menu = QMenu()
     actions = {key: menu.addAction("") for key in ("open", "new", "sync")}
     menu.addSeparator()

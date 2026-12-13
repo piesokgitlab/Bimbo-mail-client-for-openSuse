@@ -390,3 +390,52 @@ svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:
 .about .row{justify-content:center;margin-top:8px}.about .row .btn{margin-top:0}
 label.acc-card{cursor:pointer}
 .compose.dropping{outline:2px dashed var(--accent);outline-offset:-4px;border-radius:12px}
+.guide{border:1px solid rgba(128,128,160,.35);border-radius:12px;padding:10px 14px;line-height:1.55}
+.guide summary{cursor:pointer;font-weight:700}
+.guide ol{margin:8px 0 10px;padding-left:20px}
+.folder.droptarget{outline:2px dashed currentColor;outline-offset:-2px}
+/* ---------- mailboxes on the rail ---------- */
+.rail{min-height:0}
+.railbox{display:flex;flex-direction:column;align-items:center;gap:6px;flex:none}
+.rail .line{width:30px;height:1px;background:var(--line);margin:3px 0}
+.raccounts{position:relative;flex:1;min-height:0;width:100%;overflow:hidden auto;scrollbar-width:none}
+.raccounts .railbox{padding:4px 0;gap:10px}
+.rail .racc{width:42px;height:42px;color:#fff;font-weight:800;font-size:16px;opacity:.6;transition:opacity .2s,transform .2s;text-shadow:0 1px 2px rgba(0,0,0,.45)}
+.rail .racc:hover{opacity:1;transform:scale(1.06)}
+.rail .racc.on{opacity:1}
+.racc i{position:absolute;right:-6px;top:-4px;min-width:17px;padding:0 4px;border-radius:9px;background:#d90429;font:700 10.5px/17px sans-serif;font-style:normal;text-shadow:none}
+.marker{position:absolute;left:50%;top:0;margin-left:-24px;width:48px;height:48px;border-radius:17px;border:2px solid var(--text);transition:transform .32s cubic-bezier(.34,1.4,.5,1);pointer-events:none}
+/* ---------- side panel ---------- */
+#sideTop{display:flex;flex-direction:column;flex:none}
+.tree{position:relative;overflow-x:hidden}
+.fgroup{border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:4px}
+.fgroup:empty{display:none}
+.fhead{font-weight:650;font-size:13px;padding:10px 8px 5px}
+.acc-head{cursor:default}
+.acc-mail{color:var(--muted);font-size:11.5px;padding:0 8px 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder .dot{width:9px;height:9px;border-radius:50%;flex:none;margin-right:-3px}
+.more{display:block;width:100%;text-align:left;color:var(--muted);font-size:12px;padding:6px 14px;border-radius:10px}
+.more:hover{background:var(--hover);color:var(--text)}
+.more b{color:var(--accent);margin-left:6px}
+.f-row .mini:not(.set){display:none}
+.f-row:hover .mini,.f-row:focus-within .mini{display:grid}
+.f-row .mini.star{font-size:15px}
+.f-row .mini.star.set{color:#f5b301}
+/* the highlight is one element that moves; the rows themselves stay clear */
+.pill{position:absolute;left:8px;right:8px;top:0;border-radius:10px;background:var(--sel);opacity:0;pointer-events:none}
+.pill::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3.5px;border-radius:4px;background:var(--grad)}
+.pill.glide{transition:transform .32s cubic-bezier(.34,1.25,.5,1),height .2s,opacity .15s}
+#side .tree .folder.on{background:none;box-shadow:none}
+#side .tree .folder.on::before{display:none}
+[data-theme=black] .pill{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 46%,#14151d),color-mix(in srgb,var(--accent) 22%,#08090d));box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 4px 20px color-mix(in srgb,var(--accent) 35%,transparent)}
+[data-theme=black] .pill::before{box-shadow:0 0 10px 1px var(--a2)}
+/* only opacity and movement: cheap even on a slow computer */
+@keyframes slidein{from{opacity:0;transform:translateY(var(--from,10px))}}
+#sAcc.enter>*{animation:slidein .24s cubic-bezier(.2,.7,.3,1) both;animation-delay:calc(var(--i,0) * 18ms)}
+@media (prefers-reduced-motion:reduce){.marker,.pill.glide,.rail .racc{transition:none}#sAcc.enter>*{animation:none}}
+/* ---------- mailbox colour in the account form ---------- */
+.colour-row>span{display:block;font-size:12px;color:var(--muted);margin-bottom:5px}
+.acolours{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.acolours button:not(.btn){width:26px;height:26px;border-radius:50%;border:2px solid transparent}
+.acolours button.on:not(.btn){border-color:var(--text);box-shadow:0 0 0 2px var(--panel) inset}
+.acolours input{width:34px;height:28px;border:0;padding:0;background:none;cursor:pointer}

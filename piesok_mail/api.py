@@ -6,6 +6,7 @@ import re
 import shutil
 import threading
 import time
+import webbrowser
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -14,9 +15,9 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from . import __author__, __license__, __version__, mail, secrets
+from . import __author__, __license__, __version__, mail, oauth, secrets, thunderbird
 from .crypto import Crypto
-from .config import (Settings, config_dir, clean_account, clean_prefs, clean_rule, clean_signature, data_dir, is_mail, new_id)
+from .config import (Settings, config_dir, clean_account, clean_panel, clean_prefs, clean_rule, clean_signature, data_dir, free_color, is_mail, new_id)
 from .engine import Engine
 from .sanitize import clean_html, to_text
 from .store import Store
@@ -47,6 +48,9 @@ class Api:
         self.crypto = Crypto(config_dir(), data_dir(), secrets)
         self.store.db.create_function("cf", 1, lambda v: (v or "").casefold())
         self.syncing = threading.Lock()
+        self.profiles = []  # Thunderbird profiles offered for import
+        self.signed, self.cancel_signin = {}, threading.Event()  # sign-ins not yet saved, by address
+        self.open_url = webbrowser.open  # the window replaces this with the desktop's way
         self.changing = threading.RLock()
         self._purge()
 
@@ -65,7 +69,8 @@ class Api:
     def state(self):
         return {"about": {"version": __version__, "author": __author__, "license": __license__},
                 "prefs": self.settings.prefs, "accounts": self.settings.accounts, "rules": self.settings.rules,
-                "assigned": self.crypto.map["own"], "messages": self.messages()}
+                "assigned": self.crypto.map["own"], "panel": clean_panel(self.settings.panel, self.settings.accounts),
+                "contacts": self.store.contacts(), "msReady": bool(oauth.client_id()), "messages": self.messages()}
 
     def messages(self):
         out = self.store.summaries()
@@ -177,6 +182,10 @@ class Api:
 
     def delete_folder(self, acc_id, folder):
         self.engine.delete_folder(acc_id, folder)
+        with self.changing:  # a folder of the same name made later is not a favourite by itself
+            self.settings.panel["favorites"] = [f for f in self.settings.panel["favorites"]
+                                                if (f["acc"], f["folder"]) != (acc_id, folder)]
+            self.settings.save()
         return self.state()
 
     def save_rules(self, rules):
@@ -192,6 +201,11 @@ class Api:
     def save_prefs(self, prefs):
         with self.changing:
             self.settings.prefs = clean_prefs(prefs, self.settings.prefs)
+            self.settings.save()
+
+    def save_panel(self, panel):
+        with self.changing:
+            self.settings.panel = clean_panel(panel, self.settings.accounts)
             self.settings.save()
 
     # ---------- accounts ----------
@@ -210,17 +224,23 @@ class Api:
             old = self.settings.account(a["id"])
             if any(x["email"].lower() == a["email"].lower() and x["id"] != a["id"] for x in self.settings.accounts):
                 raise mail.MailError("duplicate")
+            if a["auth"] == "microsoft":
+                password = self.signed.get(a["email"].lower(), "")  # never what was typed
+                kept = old and old["auth"] == "microsoft" and old["email"].lower() == a["email"].lower()
+                if not password and not (kept and str(secrets.get_password(a["id"])).startswith(oauth.MARK)):
+                    raise mail.MailError("signin", a["email"])
+            elif not password and (old["auth"] != "password" if old else secrets.get_password(a["id"]) is None):
+                raise mail.MailError("nopassword", a["email"])
             if password:
                 secrets.set_password(a["id"], password)
-            elif not old and secrets.get_password(a["id"]) is None:
-                raise mail.MailError("nopassword", a["email"])
+                self.signed.pop(a["email"].lower(), None)
             self.engine.drop(a["id"])
             if old:
                 a["folders"] = old["folders"]
                 a["autoImages"] = old["autoImages"]  # has its own settings page
                 if server_changed(old, a):
                     self.store.forget_account(a["id"], keep_local=True)
-                    a["folders"] = []
+                    a["folders"] = self.store.local_folders(a["id"])
                 self.settings.accounts[self.settings.accounts.index(old)] = a
             else:
                 self.settings.accounts.append(a)
@@ -241,9 +261,15 @@ class Api:
 
     def test_account(self, account, password=""):
         a, password = self._checked(account, password)
-        password = password or secrets.get_password(a["id"])
+        if a["auth"] == "microsoft":
+            email = a["email"].lower()
+            pending = self.signed.get(email)
+            save = (lambda s: self.signed.__setitem__(email, s)) if pending else (lambda s: secrets.set_password(a["id"], s))
+            password = oauth.credential(a, pending or secrets.get_password(a["id"]), save)
+        else:
+            password = password or oauth.credential(a, secrets.get_password(a["id"]), None)
         if not password:
-            raise mail.MailError("nopassword", a["email"])
+            raise mail.MailError("signin" if a["auth"] == "microsoft" else "nopassword", a["email"])
 
         def step(n, status):
             self.emit("progress", {"job": "test", "step": n, "status": status})
@@ -260,6 +286,22 @@ class Api:
                 results.append({"code": code, "detail": str(detail)[:300]})
                 step(n, "error")
         return results
+
+    # ---------- sign-in with Microsoft ----------
+    def oauth_sign_in(self, account):
+        """Waits for the user to finish in the browser. The token stays here until the mailbox is saved."""
+        a = clean_account(account)
+        if not a or a["auth"] != "microsoft":
+            raise mail.MailError("fields")
+        if not oauth.client_id():
+            raise mail.MailError("nooauth")
+        self.cancel_signin.set()  # only one window at a time waits
+        self.cancel_signin = cancel = threading.Event()
+        token = oauth.authorize(a["email"], self.open_url, cancel)
+        self.signed[a["email"].lower()] = oauth.MARK + token
+
+    def oauth_cancel(self):
+        self.cancel_signin.set()
 
     @staticmethod
     def _test_incoming(a, password):
@@ -531,6 +573,127 @@ class Api:
         part = self._parts(msg_id)[int(index)]
         return safe_name(part["name"]), part["data"]
 
+    # ---------- Thunderbird ----------
+    def thunderbird_scan(self, chosen=""):
+        """What can be taken over from each profile. The paths are remembered here, the UI only picks one."""
+        if not chosen:
+            self.profiles = thunderbird.find_profiles()
+        out = []
+        for n, profile in enumerate(self.profiles):
+            if chosen and str(profile) != chosen:
+                continue
+            try:
+                prefs = thunderbird.read_prefs(profile)
+                entries = thunderbird.read_accounts(profile, prefs)
+                contacts, _ = thunderbird.read_contacts(profile)
+            except (OSError, ValueError, TypeError):
+                continue
+            own = {a["email"].lower() for a in self.settings.accounts}
+            accounts = [{"email": e["account"]["email"], "protocol": e["account"]["protocol"],
+                         "oauth": e["oauth"], "exists": e["account"]["email"].lower() in own}
+                        for e in entries if e["account"]]
+            folders = [f for e in entries if e["type"] in ("pop3", "none") and not e["maildir"]
+                       for f in thunderbird.local_folders(e["directory"])]
+            filters = sum(len(thunderbird.read_filters(e["directory"], "all", prefs)[0]) for e in entries)
+            out.append({"index": n, "name": profile.name, "accounts": accounts, "contacts": len(contacts),
+                        "filters": filters, "folders": len(folders),
+                        "localSize": mail.size_label(sum(f.stat().st_size for _, f in folders)),
+                        "maildir": any(e["maildir"] and e["type"] != "imap" for e in entries)})
+        return out
+
+    def thunderbird_add_profile(self, path):
+        path = Path(path)
+        if not (path / "prefs.js").is_file():
+            raise mail.MailError("notprofile")
+        if path not in self.profiles:
+            self.profiles.append(path)
+        return self.thunderbird_scan(str(path))
+
+    def thunderbird_import(self, index, what, local_to=""):
+        """what: {accounts, contacts, filters, mail}; local_to: address that takes Thunderbird's Local Folders."""
+        profile = self.profiles[int(index)]
+        prefs = thunderbird.read_prefs(profile)
+        entries = thunderbird.read_accounts(profile, prefs)
+        done = {"accounts": 0, "contacts": 0, "rules": 0, "skippedRules": 0, "messages": 0, "older": 0,
+                "failed": 0, "noAccount": False, "oauth": [], "signin": [], "smtpUser": []}
+        with self.changing:
+            ids = {}
+            for e in filter(lambda e: e["account"], entries):
+                a = e["account"]
+                old = next((x for x in self.settings.accounts if x["email"].lower() == a["email"].lower()), None)
+                if old:
+                    ids[e["key"]] = old["id"]  # a mailbox configured here is never overwritten
+                    continue
+                if not what.get("accounts"):
+                    continue
+                a["color"] = free_color(self.settings.accounts)
+                self.settings.accounts.append(a)
+                ids[e["key"]] = a["id"]
+                done["accounts"] += 1
+                if a["auth"] == "microsoft":
+                    done["signin"].append(a["email"])
+                elif e["oauth"]:
+                    done["oauth"].append(a["email"])
+                if e["smtp_user_differs"]:
+                    done["smtpUser"].append(a["email"])
+            fallback = next((a["id"] for a in self.settings.accounts if a["email"] == local_to),
+                            self.settings.accounts[0]["id"] if self.settings.accounts else None)
+            if what.get("contacts"):
+                contacts, broken = thunderbird.read_contacts(profile)
+                done["contacts"] = self.store.add_contacts(contacts)
+                done["failed"] += broken
+            if what.get("filters"):
+                key = lambda r: json.dumps({k: r[k] for k in ("name", "acc", "match", "conds", "actions")}, sort_keys=True)
+                have = {key(r) for r in self.settings.rules}
+                for e in entries:
+                    acc = ids.get(e["key"]) if e["account"] else "all"
+                    rules, skipped = thunderbird.read_filters(e["directory"], acc or "all", prefs)
+                    if acc is None:
+                        continue
+                    done["skippedRules"] += skipped
+                    for r in rules:
+                        if key(r) not in have:
+                            have.add(key(r))
+                            self.settings.rules.append(r)
+                            done["rules"] += 1
+            if what.get("mail"):
+                for e in entries:
+                    # IMAP mail lives on the server and is downloaded from there
+                    if e["type"] not in ("pop3", "none") or e["maildir"]:
+                        continue
+                    acc = ids.get(e["key"]) if e["account"] else fallback
+                    folders = thunderbird.local_folders(e["directory"])
+                    if not acc:
+                        done["noAccount"] |= bool(folders)
+                        continue
+                    account = self.settings.account(acc)
+                    for logical, path in folders:
+                        try:
+                            self._import_folder(acc, logical, path, prefs, done)
+                        except OSError:
+                            done["failed"] += 1
+                            continue
+                        if logical.startswith("@") and logical[1:] not in account["folders"]:
+                            account["folders"].append(logical[1:])
+            self.settings.save()
+        return {**done, "state": self.state()}
+
+    def _import_folder(self, acc, logical, path, prefs, done):
+        messages, older = thunderbird.read_mbox(path)
+        rows = []
+        for raw, unread, flag, keys in messages:
+            try:
+                row = mail.summary(raw, True)
+            except Exception:
+                done["failed"] += 1
+                continue
+            tag = next((str(prefs.get(f"mailnews.tags.{k}.tag") or thunderbird.TAGS[k]) for k in keys if k in thunderbird.TAGS), "")
+            row.update(acc=acc, folder=logical, uid=None, unread=int(unread), flag=int(flag), tag=tag, raw=raw,
+                       atts=json.dumps(row["atts"], ensure_ascii=False))
+            rows.append(row)
+        done["messages"] += self.store.add_new(rows)
+        done["older"] += older
+
     # ---------- export / import ----------
     @staticmethod
     def _key(passphrase, salt):
@@ -538,7 +701,8 @@ class Api:
 
     def export_data(self, passphrase="", with_passwords=False):
         out = {"app": "piesok-mail", "version": 1, "preferences": self.settings.prefs,
-               "accounts": self.settings.accounts, "rules": self.settings.rules}
+               "accounts": self.settings.accounts, "rules": self.settings.rules, "contacts": self.store.contacts(),
+               "panel": self.settings.panel}
         if not passphrase:
             return json.dumps(out, ensure_ascii=False, indent=2)
         if len(passphrase) < 8:
@@ -581,7 +745,7 @@ class Api:
                 ids[original] = a["id"]
                 password = passwords.get(source.get("id")) if isinstance(source.get("id"), str) else None
                 # a file must never point a password stored here at another server
-                same = old and all(old[k] == a[k] for k in ("protocol", "user", "incoming", "outgoing"))
+                same = old and all(old[k] == a[k] for k in ("protocol", "auth", "user", "incoming", "outgoing"))
                 if isinstance(password, str) and password:
                     secrets.set_password(a["id"], password)
                 else:
@@ -593,7 +757,7 @@ class Api:
                 if old:
                     if server_changed(old, a):
                         self.store.forget_account(a["id"], keep_local=True)
-                        old["folders"] = []
+                        old["folders"] = self.store.local_folders(a["id"])
                     a["folders"] = sorted({*old["folders"], *a["folders"]}, key=str.lower)
                     self.settings.accounts[self.settings.accounts.index(old)] = a
                 else:
@@ -606,5 +770,14 @@ class Api:
                         r["on"] = False
                 self.settings.rules = [x for x in self.settings.rules if x["id"] != r["id"]] + [r]
             self.settings.prefs = clean_prefs(data.get("preferences"), self.settings.prefs)
+            panel = data.get("panel") if isinstance(data.get("panel"), dict) else {}
+            added = [{"acc": ids.get(f["acc"]), "folder": f.get("folder")}
+                     for f in (panel.get("favorites") if isinstance(panel.get("favorites"), list) else [])
+                     if isinstance(f, dict) and isinstance(f.get("acc"), str)]
+            self.settings.panel = clean_panel({"account": self.settings.panel["account"],
+                                               "favorites": self.settings.panel["favorites"] + added}, self.settings.accounts)
             self.settings.save()
+            self.store.add_contacts([(c["addr"], str(c.get("name") or c["addr"])[:200])
+                                     for c in (data["contacts"] if isinstance(data.get("contacts"), list) else [])
+                                     if isinstance(c, dict) and is_mail(c.get("addr"))])
         return {"count": len(accounts), "missing": missing, "state": self.state()}

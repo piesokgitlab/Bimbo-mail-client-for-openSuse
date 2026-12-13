@@ -9,10 +9,29 @@
 3. Click **Test connection**, then **Save**.
 
 **Gmail** needs an *app password* (2-step verification must be on), not your normal
-password. Google sign-in (OAuth) is not supported.
+password. Google sign-in (OAuth2) is not supported yet.
+
+**Microsoft accounts** (Outlook.com, Hotmail, Microsoft 365) are **not supported yet**.
 
 Server names of hosting providers may differ for your domain. Check your provider's
 control panel if the preset does not connect.
+
+## iCloud step by step
+Works with your own domain hosted on iCloud too. iCloud has no POP3.
+
+1. Your Apple Account must have **two-factor authentication** switched on.
+2. Find your **@icloud.com** (or @me.com) address. iPhone: Settings → your name → iCloud → Mail. Web: account.apple.com → Sign-In and Security.
+3. Sign in to **account.apple.com** with your Apple Account. It may be a different address, for example your own e-mail; it is only for this website.
+4. **Sign-In and Security → App-Specific Passwords → Generate**, name it Piesok Mail and copy the password.
+5. In Piesok Mail add a mailbox and choose the provider **iCloud**:
+
+| Field | What to enter | Example |
+|---|---|---|
+| E-mail | the address you write from | `jane@mydomain.com` |
+| iCloud sign-in address | the address from step 2, not your own domain nor the Apple Account | `jane.doe@icloud.com` |
+| App password | the password from step 4, not your Apple password | |
+
+6. Press **Test connection**, then **Save**.
 
 ## Aliases
 In the account settings use **Add alias** (displayed name and address). An alias sends
@@ -76,9 +95,31 @@ Settings → Export / Import saves accounts, rules and preferences to a JSON fil
 With encryption (passphrase of at least 8 characters) you can also include mailbox
 passwords. Accounts with the same address are updated on import.
 
+## Import from Thunderbird
+While no mailbox is set up, the start screen offers the import itself if it finds Thunderbird.
+**Settings → Export / Import → Find Thunderbird profiles** (or **Choose a profile folder…**,
+the folder that holds `prefs.js`). Pick what to take over:
+
+- mailboxes, aliases and signatures; a mailbox already set up here is not overwritten,
+- contacts from the address books and the collected addresses,
+- filters that have an equivalent among the rules; the others are left out and counted,
+- mail stored only on the computer (POP3 and **Local Folders**), at most the newest 1000
+  messages of a folder. IMAP mail is downloaded from the server.
+
+Passwords are not copied: enter them in **Settings → Accounts**. Import OpenPGP and S/MIME
+keys separately. Close Thunderbird before importing. Its data is not changed.
+
+## Mailboxes and favorite folders
+The mailboxes are on the left rail below Mail and People, each with its number of unread messages. The panel shows the folders of the chosen mailbox; **All mailboxes** stays on top. The star next to a folder adds it to **Favorites**. Change the colour of a mailbox in **Settings → Accounts → Edit**.
+
 ## Tray
+The tray icon shows the number of unread messages of all mailboxes and folders except junk and deleted items.
+
+Move a message by dragging it onto a folder of the same mailbox, or with the right mouse button. In junk the menu offers **Not junk**.
+
 Closing the window keeps the application running in the system tray. Right-click the
-icon to quit, or press `Ctrl+Q`.
+icon to quit, or press `Ctrl+Q`. To have the **X** button close the application instead, change
+**Settings → Appearance → The X button**. A closed application does not check for mail.
 
 ## Keyboard shortcuts
 | Key | Action |
