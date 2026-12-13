@@ -20,7 +20,7 @@
 :root[data-palette=sunset]{--a1:#e0325c;--a2:#f0582a;--a3:#f7a81b}
 :root[data-palette=emerald]{--a1:#047857;--a2:#0d9e78;--a3:#65b815}
 :root[data-palette=berry]{--a1:#be185d;--a2:#c026d3;--a3:#7c3aed}
-:root[data-density=compact]{--row:7px}
+:root[data-density=compact]{--row:2px}
 :root:is([data-theme=color],[data-theme=black]) :is(.folder b,.folder.on svg,.accent-text,.msg.unread .subj,.msg.unread .time){color:color-mix(in srgb,var(--accent) 45%,#fff)}
 
 *{box-sizing:border-box;margin:0;padding:0}
@@ -114,6 +114,12 @@ svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:
 .msg:hover .hov{display:flex}
 .hov button{padding:5px 7px;border-radius:8px}.hov button:hover{background:var(--hover)}
 .hov svg{width:16px;height:16px}
+/* compact density: only the message list gets tighter */
+[data-density=compact] .msg{grid-template-columns:30px minmax(0,1fr) auto;column-gap:9px;line-height:1.25}
+[data-density=compact] .msg .av{width:30px;height:30px;font-size:11px;align-self:center}
+[data-density=compact] .msg.unread::before{top:6px;bottom:6px}
+[data-density=compact] .msg .hov{top:2px}
+[data-density=compact] .rows .group{padding:5px 8px 1px}
 .tag{display:inline-block;font-size:11px;font-weight:700;padding:0 8px;border-radius:99px;color:#fff;margin-right:6px;vertical-align:1px}
 
 .read{overflow:auto;display:flex;flex-direction:column}
