@@ -38,6 +38,8 @@ Object.assign(STRINGS, {
   imagesNote:['A loaded picture can tell the sender that you opened the message. Pictures are never loaded automatically in Junk or Trash and never for encrypted messages.','Stiahnutý obrázok môže odosielateľovi prezradiť, že si správu otvoril. V priečinkoch Spam a Kôš a pri šifrovaných správach sa automaticky nesťahujú.'],
   licenseText:['Free to use, change and share. Provided without any warranty.','Voľne použiteľný, upraviteľný a šíriteľný. Bez akejkoľvek záruky.'],
   feedback:['Feedback','Spätná väzba'], writeUs:['Write','Napísať'],
+  printB:['Print','Tlačiť'], printDo:['Print…','Tlačiť…'], printPdf:['Save as PDF…','Uložiť ako PDF…'],
+  printSent:['Sent to the printer','Odoslané na tlač'], pdfSaved:['PDF saved','PDF uložené'], printFail:['Printing failed','Tlač zlyhala'], dropFail:['Cannot be attached','Nedá sa priložiť'],
   bcc:['Bcc','Skrytá kópia'], pickContact:['Choose from contacts','Vybrať z kontaktov'], noContacts:['No contacts found','Žiadne kontakty'], removeAtt:['Remove attachment','Odobrať prílohu'], open:['Open','Otvoriť'], saveAs:['Save as…','Uložiť ako…'],
   blocked:['Remote pictures are blocked to protect your privacy.','Vzdialené obrázky sú blokované kvôli súkromiu.'], loadImg:['Load pictures','Načítať obrázky'],
   loading:['Loading…','Načítavam…'], welcome:['Welcome to Piesok Mail','Vitaj v Piesok Mail'], welcomeSub:['Add your first mailbox or import your settings.','Pridaj prvú schránku alebo importuj nastavenia.'],

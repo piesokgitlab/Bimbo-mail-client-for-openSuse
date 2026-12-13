@@ -25,18 +25,19 @@ def main():
     from PySide6.QtCore import QBuffer, QByteArray, QFile, QIODevice, QLockFile, QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
     from PySide6.QtGui import QDesktopServices, QIcon
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    from PySide6.QtPrintSupport import QPrintDialog, QPrinter
     from PySide6.QtWebChannel import QWebChannel
     from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor, QWebEngineUrlRequestJob,
                                         QWebEngineUrlScheme, QWebEngineUrlSchemeHandler)
     from PySide6.QtWebEngineWidgets import QWebEngineView
-    from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon
+    from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon
 
     import shiboken6
     from html import escape
 
     from . import mail
-    from .api import SAFE_OPEN, Api
-    from .config import data_dir
+    from .api import SAFE_OPEN, Api, safe_name
+    from .config import data_dir, new_id
 
     scheme = QWebEngineUrlScheme(b"piesok")
     scheme.setSyntax(QWebEngineUrlScheme.Syntax.Host)
@@ -72,6 +73,12 @@ def main():
         """Serves the interface and nothing else."""
         def requestStarted(self, job):
             name = job.requestUrl().path().lstrip("/")
+            if job.requestUrl().host() == "print" and name in print_pages:
+                buffer = QBuffer(job)
+                buffer.setData(print_pages[name])
+                buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+                job.reply(b"text/html", buffer)
+                return
             if job.requestUrl().host() != "ui" or name not in UI_FILES:
                 job.fail(QWebEngineUrlRequestJob.Error.UrlNotFound)
                 return
@@ -103,6 +110,45 @@ def main():
                 if selftest:
                     app.exit(2)
 
+    class PrintPage(QWebEnginePage):
+        """Holds one message while it is printed: no scripts, no going anywhere else."""
+        def acceptNavigationRequest(self, url, kind, main_frame):
+            return url.scheme() == "piesok" and url.host() == "print"
+
+        def javaScriptConsoleMessage(self, level, message, line, source):
+            pass
+
+    def print_job(document, printer=None, pdf=None):
+        token = new_id("p")
+        print_pages[token] = QByteArray(document.encode("utf-8", "replace"))
+        sheet = QWebEngineView()
+        content = PrintPage(profile, sheet)
+        sheet.setPage(content)
+        content.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
+        content.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, False)
+        sheet.resize(800, 1100)
+        print_jobs[token] = (sheet, printer)
+
+        def done(ok):
+            if print_jobs.pop(token, None) is None:
+                return
+            print_pages.pop(token, None)
+            bridge.send_event("printed", {"ok": bool(ok), "pdf": bool(pdf)})
+            sheet.deleteLater()
+
+        def loaded(ok):
+            if not ok:
+                done(False)
+            elif pdf:
+                content.printToPdf(pdf)
+            else:
+                sheet.print(printer)
+
+        content.loadFinished.connect(loaded)
+        content.pdfPrintingFinished.connect(lambda path, ok: done(ok))
+        sheet.printFinished.connect(done)
+        content.load(QUrl(f"piesok://print/{token}"))
+
     class Blocker(QWebEngineUrlRequestInterceptor):
         def interceptRequest(self, info):
             scheme = info.requestUrl().scheme()
@@ -116,12 +162,12 @@ def main():
     class Bridge(QObject):
         reply = Signal(str)
         event = Signal(str)
-        GUI = {"quit_request", "quit_now", "quit_cancel", "pick_files", "save_attachment", "open_attachment", "export_file", "import_file", "ready", "notify", "pick_key_file", "save_key_file"}
+        GUI = {"quit_request", "quit_now", "quit_cancel", "pick_files", "save_attachment", "open_attachment", "export_file", "import_file", "ready", "notify", "pick_key_file", "save_key_file", "print_mail"}
         WORK = {"state", "messages", "search", "body", "set_flag", "set_pin", "move", "delete_forever", "create_folder",
                 "delete_folder", "save_rules", "run_rules", "save_prefs", "save_account", "remove_account", "test_account",
                 "sync", "set_signature", "set_images", "forward_files", "save_draft", "open_draft", "discard_draft", "send",
                 "crypto_state", "crypto_generate", "crypto_assign", "crypto_trust", "crypto_recipients", "crypto_inspect",
-                "crypto_import", "crypto_from_attachment", "crypto_export", "crypto_attach_key", "drop_stash"}
+                "crypto_import", "crypto_from_attachment", "crypto_export", "crypto_attach_key", "drop_stash", "add_data"}
 
         def __init__(self):
             super().__init__()
@@ -173,6 +219,29 @@ def main():
         def pick_files(self):
             paths, _ = QFileDialog.getOpenFileNames(view, "Piesok Mail")
             return self.api.add_files(paths)
+
+        def print_mail(self, msg_id, images, how):
+            document = self.api.print_document(msg_id, images)
+            title = mail.clean_text(document["subject"])[:80]
+            if how == "pdf":
+                name = safe_name(title.replace("/", "-") or "mail")
+                path, _ = QFileDialog.getSaveFileName(view, "Piesok Mail", str(Path.home() / f"{name}.pdf"), "PDF (*.pdf)")
+                if path:
+                    if not path.lower().endswith(".pdf"):
+                        # the dialog asked about overwriting the name as typed, not the one with the suffix
+                        stem, n = path, 1
+                        path = stem + ".pdf"
+                        while os.path.exists(path):
+                            n += 1
+                            path = f"{stem} ({n}).pdf"
+                    print_job(document["html"], pdf=path)
+                return bool(path)
+            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+            printer.setDocName(title or "Piesok Mail")
+            if QPrintDialog(printer, view).exec() != QDialog.DialogCode.Accepted:
+                return False
+            print_job(document["html"], printer=printer)
+            return True
 
         def save_attachment(self, msg_id, index):
             name, data = self.api.attachment(msg_id, index)
@@ -305,7 +374,7 @@ def main():
     app.commitDataRequest.connect(lambda _: session_ending.append(True))  # logout or shutdown
     app.setQuitOnLastWindowClosed(False)
 
-    opened = []
+    opened, print_pages, print_jobs = [], {}, {}
     bridge = Bridge()
     view = Window()
     profile = QWebEngineProfile()  # off the record: no cookies or cache on disk
@@ -378,7 +447,9 @@ def main():
     bridge.api.engine.close()
     for folder in opened:
         shutil.rmtree(folder, ignore_errors=True)
-    # the page has to go before its profile, otherwise Qt crashes on exit
+    # the pages have to go before their profile, otherwise Qt crashes on exit
+    for sheet, _ in print_jobs.values():
+        shiboken6.delete(sheet)
     shiboken6.delete(page)
     shiboken6.delete(view)
     shiboken6.delete(profile)

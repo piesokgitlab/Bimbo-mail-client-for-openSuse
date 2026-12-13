@@ -29,6 +29,7 @@ function onEvent(text){
   else if (name === 'mailto') startCompose(null, data);
   else if (name === 'compose') startCompose();
   else if (name === 'sync') sync(false);
+  else if (name === 'printed') toast(t(!data.ok ? 'printFail' : data.pdf ? 'pdfSaved' : 'printSent'));
   else if (name === 'quit') keepDraft().then(saved => api(saved ? 'quit_now' : 'quit_cancel'));
   else if (name === 'hover') { $('#status').textContent = data; $('#status').hidden = !data; }
 }
@@ -212,16 +213,44 @@ function readView(){
   return `<div class="r-head"><h1>${esc(m.subject || t('noSubject'))}</h1><div class="who">${avatar(m.from)}
       <div class="grow"><b>${esc(m.from)}</b> <span style="color:var(--muted)">&lt;${esc(m.addr)}&gt;</span>
       <small>${t('to')}: ${esc(m.to)}${m.cc ? ` · ${t('cc')}: ${esc(m.cc)}` : ''} · ${m.date.toLocaleString(locale(), {dateStyle:'medium', timeStyle:'short'})}</small></div>
-      <button class="cbtn" data-a="reply" title="${t('reply')}">${I.reply}</button><button class="cbtn" data-a="forward" title="${t('forward')}">${I.forward}</button></div></div>
+      <button class="cbtn" data-a="reply" title="${t('reply')}">${I.reply}</button><button class="cbtn" data-a="forward" title="${t('forward')}">${I.forward}</button><button class="cbtn" data-a="printMenu" title="${t('printB')}">${I.print}</button></div></div>
     ${securityBar(b?.security)}${atts ? `<div class="atts">${atts}</div>` : ''}${content}`;
 }
 async function loadBody(id, images=false){
   if (!images && S.body?.id === id && !S.body.error && !S.body.security?.error) return;
   if (!images) S.body = null;
   let body;
-  try { body = {id, ...await api('body', id, images)}; }
+  try { body = {id, images, ...await api('body', id, images)}; }
   catch (e) { body = {id, error:e, atts:[]}; }
   if (S.sel === id) { S.body = body; render(); }
+}
+
+/* prints what the reading pane shows: pictures only if they were loaded or are allowed for the mailbox */
+function printMail(how){
+  if (msgOf(S.sel) && !S.compose) guard(api('print_mail', S.sel, !!(S.body?.id === S.sel && S.body.images), how));
+}
+
+/* ---------- files dragged onto a message being written ---------- */
+const MAX_DROP = 35_000_000;
+const takesFiles = e => S.compose && !S.dlg && !$('#ask').firstChild && [...e.dataTransfer.types].includes('Files');
+function dropFiles(list){
+  const c = S.compose;
+  // sending and saving wait for this, so that a file still being read is never left behind
+  c.pending = (c.pending || Promise.resolve()).then(() => attachFiles(c, list)).catch(e => toast(errText(e)));
+}
+async function attachFiles(c, list){
+  if (list.reduce((n, f) => n + f.size, 0) > MAX_DROP) return toast(t('e_toobig'));
+  for (const file of list) {
+    let data;
+    try {
+      data = await new Promise((done, fail) => { const r = new FileReader(); r.onload = () => done(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => fail(r.error); r.readAsDataURL(file); });
+    } catch { toast(`${t('dropFail')}: ${file.name}`); continue; }  // a folder, or a file that cannot be read
+    const stored = await guard(api('add_data', file.name, data));
+    if (!stored) continue;
+    if (S.compose !== c) { api('drop_stash', stored.token); return; }  // the message was closed meanwhile
+    c.files.push(stored);
+    if ($('#files')) $('#files').innerHTML = fileChips();
+  }
 }
 
 /* ---------- writing ---------- */
@@ -292,6 +321,8 @@ async function startCompose(mode, to=''){
 async function keepDraft(){
   const c = S.compose;
   if (!c) return true;
+  await c.pending;
+  if (S.compose !== c) return true;
   const data = composeData();
   const written = $('#read .editor')?.cloneNode(true); written?.querySelector('.ps-signature')?.remove();
   const empty = !c.draftId && !c.subject && !c.files.length && !written?.textContent.trim() && !c.to;
@@ -301,6 +332,9 @@ async function keepDraft(){
   catch (e) { S.compose = c; render(); toast(errText(e)); return false; }
 }
 async function send(){
+  const writing = S.compose;
+  await writing?.pending;
+  if (!writing || S.compose !== writing) return;
   const data = composeData(), who = identity(data.from), rcpt = [data.to, data.cc, data.bcc].flatMap(addrs);
   if (!rcpt.length || !rcpt.every(isMail)) return toast(t('e_recipients'));
   if (!who) return toast(t('e_sender'));
@@ -450,6 +484,8 @@ const ACTIONS = {
   openAtt:el => { guard(api('open_attachment', S.sel, Number(el.dataset.v))); },
   saveAtt:el => { guard(api('save_attachment', S.sel, Number(el.dataset.v))); },
   compose:() => startCompose(),
+  printMenu:el => { const r = el.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, [['printMail','print',I.print,t('printDo')],['printMail','pdf',I.archive,t('printPdf')]]); },
+  printMail:el => printMail(el.dataset.v),
   reply:() => startCompose('reply'),
   replyAll:() => startCompose('replyAll'),
   forward:() => startCompose('forward'),
@@ -467,7 +503,7 @@ const ACTIONS = {
   send:() => { send(); },
   attach:async () => { const files = await guard(api('pick_files')); if (files && S.compose) { S.compose.files.push(...files); $('#files').innerHTML = fileChips(); } },
   removeFile:el => { S.compose.files.splice(Number(el.dataset.v), 1); $('#files').innerHTML = fileChips(); },
-  saveDraft:async () => { const r = await guard(api('save_draft', composeData())); if (r) { setMessages(r.messages); if (S.compose) S.compose.draftId = r.draftId; toast(t('draftOk')); } },
+  saveDraft:async () => { const c = S.compose; await c?.pending; if (!c || S.compose !== c) return; const r = await guard(api('save_draft', composeData())); if (r) { setMessages(r.messages); if (S.compose) S.compose.draftId = r.draftId; toast(t('draftOk')); } },
   discard:async () => {
     if (!confirm(t('confirmDiscard'))) return;
     const data = composeData(); S.compose = null; S.sel = null;
@@ -601,7 +637,7 @@ document.addEventListener('mousedown', e => { if (e.target.closest('.fmt button,
 document.addEventListener('contextmenu', e => {
   const row = e.target.closest('.msg'); if (!row || S.compose) return;
   e.preventDefault(); S.sel = row.dataset.id; render(); loadBody(S.sel);
-  showMenu(e.clientX, e.clientY, [['reply','',I.reply,t('reply')],['forward','',I.forward,t('forward')],['readA','',I.open,t('readA')],['flag','',I.flag,t('flag')],['pin','',I.pin,t('pin')],['ruleFrom','',I.list,t('ruleFrom')],['arch','',I.archive,t('arch')],['junkA','',I.junk,t('junkA')],['del','',I.trash,t('del')]]);
+  showMenu(e.clientX, e.clientY, [['reply','',I.reply,t('reply')],['forward','',I.forward,t('forward')],['printMail','print',I.print,t('printDo')],['printMail','pdf',I.print,t('printPdf')],['readA','',I.open,t('readA')],['flag','',I.flag,t('flag')],['pin','',I.pin,t('pin')],['ruleFrom','',I.list,t('ruleFrom')],['arch','',I.archive,t('arch')],['junkA','',I.junk,t('junkA')],['del','',I.trash,t('del')]]);
 });
 let searchTimer;
 document.addEventListener('input', e => {
@@ -640,11 +676,22 @@ document.addEventListener('paste', e => {
   if (!e.target.closest?.('.editor')) return;
   e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
 });
-document.addEventListener('drop', e => e.preventDefault());
-document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => {
+  e.preventDefault();  // the window never opens what is dropped on it
+  $('.compose')?.classList.remove('dropping');
+  if (takesFiles(e)) dropFiles([...e.dataTransfer.files]);
+});
+document.addEventListener('dragover', e => {
+  e.preventDefault();
+  const yes = takesFiles(e);
+  e.dataTransfer.dropEffect = yes ? 'copy' : 'none';
+  if (yes) $('.compose')?.classList.add('dropping');
+});
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('.compose')?.classList.remove('dropping'); });
 document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.key.toLowerCase() === 'q') { e.preventDefault(); api('quit_request'); return; }
   if ($('#ask').firstChild) { if (e.key === 'Escape') $('#ask').cancel(); return; }
+  if (e.ctrlKey && e.key.toLowerCase() === 'p') { e.preventDefault(); if (!S.dlg) printMail('print'); return; }
   if (e.key === 'Escape') { if (popupOpen()) return $('#popup').replaceChildren(); $('#menu').innerHTML = ''; if (S.dlg) closeDlg(); return; }
   if (popupOpen() || S.dlg || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input,select,[contenteditable]')) return;
   if (e.key === 'Enter' && e.target.classList.contains('msg')) return e.target.click();

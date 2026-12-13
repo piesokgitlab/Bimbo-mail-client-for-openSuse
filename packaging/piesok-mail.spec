@@ -7,6 +7,7 @@ URL:            https://github.com/piesokgitlab/Bimbo-mail-client-for-openSuse
 BuildArch:      noarch
 Requires:       python313
 Requires:       python313-pyside6
+Requires:       qt6-printsupport-cups
 Requires:       python313-gobject
 Requires:       python313-cryptography
 Requires:       typelib-1_0-Secret-1

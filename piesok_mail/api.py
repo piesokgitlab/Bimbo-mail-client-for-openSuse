@@ -6,6 +6,8 @@ import re
 import shutil
 import threading
 import time
+from datetime import datetime
+from html import escape
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
@@ -104,6 +106,41 @@ class Api:
                            '<base target="_blank"><style>body{font:14px/1.6 "Noto Sans",sans-serif;color:#171a2e;background:#fff;margin:18px 26px;overflow-wrap:anywhere}img{max-width:100%;height:auto}a{color:#4338ca}</style>'
                            f"</head><body>{safe}</body></html>")
         return out
+
+    def print_document(self, msg_id, images=False):
+        """A message as one page for paper: sender, subject and date above what the reading pane shows."""
+        row = self.store.get(msg_id)
+        if not row:
+            raise mail.MailError("gone", msg_id)
+        view = self.body(msg_id, images)
+        if view["security"] and view["security"].get("error"):
+            raise mail.MailError("decrypt")
+        slovak = self.settings.prefs["lang"] == "sk"
+        sender = f'{row["from_name"]} <{row["from_addr"]}>' if row["from_name"] else row["from_addr"]
+        date = datetime.fromtimestamp(row["date"]).strftime("%d.%m.%Y %H:%M" if slovak else "%Y-%m-%d %H:%M")
+        fields = (("Od" if slovak else "From", sender), ("Komu" if slovak else "To", row["rcpt"]),
+                  ("Kópia" if slovak else "Cc", row["cc"]), ("Dátum" if slovak else "Date", date),
+                  ("Prílohy" if slovak else "Attachments", ", ".join(f"{n} ({s})" for n, s in view["atts"])))
+        head = f'<h1>{escape(row["subject"])}</h1>' + "".join(f"<p><b>{k}:</b> {escape(v)}</p>" for k, v in fields if v)
+        page = view["html"] or ('<!DOCTYPE html><html><head><meta charset="utf-8">'
+                                "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">"
+                                '<style>body{font:13px/1.6 "Noto Sans",sans-serif;color:#000;background:#fff;margin:18px 26px}'
+                                "div{white-space:pre-wrap;overflow-wrap:anywhere}</style></head><body>"
+                                f'<div dir="auto">{escape(view["text"])}</div></body></html>')
+        start, rest = page.split("</head><body>", 1)
+        content = rest.rsplit("</body></html>", 1)[0]
+        # The message lives in a shadow root, so its styles reach only itself, inside a box that clips
+        # whatever it positions: the sender cannot hide, cover or imitate the header above. Rules that
+        # act on the whole page (@page, @font-face) are not scoped that way and are left out.
+        content = re.sub(r"(?is)<style>(.*?)</style>",
+                         lambda m: "" if re.search(r"@(?!media\b)|\\", m[1]) else m[0], content)
+        own = ("<style>.head{font:12px/1.5 sans-serif;color:#000;border-bottom:1px solid #999;padding-bottom:8px;"
+               "margin-bottom:14px;overflow-wrap:anywhere}.head h1{font-size:17px;margin:0 0 6px}.head p{margin:0}"
+               ".message{display:flow-root;position:relative;contain:paint}</style>")
+        inside = "<style>img{max-width:100%;height:auto}a{color:#4338ca}</style>"
+        return {"subject": row["subject"],
+                "html": (f'{start}{own}</head><body><div class="head">{head}</div><div class="message"><div>'
+                         f'<template shadowrootmode="open">{inside}<div>{content}</div></template></div></div></body></html>')}
 
     def _parts(self, msg_id):
         """Attachments of a message, after decryption."""
@@ -298,6 +335,12 @@ class Api:
                 raise mail.MailError("toobig")
             out.append(self._stash(p.name, p.read_bytes()))
         return out
+
+    def add_data(self, name, encoded):
+        """A file dropped on the window: the page hands over its content, never a path."""
+        if len(encoded) > MAX_ATTACH * 4 // 3 + 4:
+            raise mail.MailError("toobig")
+        return self._stash(str(name), base64.b64decode(encoded, validate=True))
 
     def forward_files(self, msg_id):
         return [self._stash(a["name"], a["data"]) for a in self._parts(msg_id)]

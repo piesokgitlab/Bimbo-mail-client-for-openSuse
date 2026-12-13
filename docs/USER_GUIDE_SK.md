@@ -25,6 +25,12 @@ správa prišla. Kópia sa uloží do Odoslaných tej schránky, cez ktorej serv
 **Kontakty** pri poli príjemcu otvoria adresy z vašej pošty. Rozpísaná správa sa pri odchode
 uloží do Konceptov.
 
+## Prílohy a tlač
+Súbory priložíte tlačidlom **Priložiť**, alebo ich pretiahnete zo správcu súborov na správu,
+ktorú píšete. Otvorený mail vytlačíte tlačidlom s tlačiarňou alebo `Ctrl+P`; to isté tlačidlo
+ponúka **Uložiť ako PDF**. Prílohy sú na strane iba vymenované, netlačia sa. Vytlačenú alebo
+uloženú kópiu šifrovaného mailu prečíta každý, kto ju má.
+
 ## Formátovanie a podpisy
 Editor ponúka štýly odsekov, písma, veľkosti, farbu textu a zvýraznenie, zarovnanie, zoznamy,
 odsadenie a odkazy. So správou sa posiela iba *názov* písma: kto ho nemá, uvidí podobné.
@@ -80,6 +86,7 @@ klávesmi `Ctrl+Q`.
 |---|---|
 | `n` | Nová správa |
 | `r` | Odpovedať |
+| `Ctrl+P` | Tlačiť |
 | `j` / `k`, šípky | Ďalšia / predošlá správa |
 | `e` | Archivovať |
 | `Delete` | Odstrániť |

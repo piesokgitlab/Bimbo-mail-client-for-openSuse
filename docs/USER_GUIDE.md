@@ -25,6 +25,12 @@ the one that received the mail. The copy is stored in Sent of the mailbox whose 
 server was used. **Contacts** next to a recipient field opens addresses found in your mail.
 An unfinished message is saved to Drafts when you leave it.
 
+## Attachments and printing
+Attach files with **Attach**, or drag them from your file manager onto the message you are
+writing. To print an open message use the printer button or `Ctrl+P`; the same button offers
+**Save as PDF**. Attachments are listed on the page, not printed. A printed or saved copy of
+an encrypted message is readable by anyone who has it.
+
 ## Formatting and signatures
 The editor offers paragraph styles, fonts, sizes, text and highlight colors, alignment,
 lists, indentation and links. Only the font *name* travels with a message: a recipient
@@ -79,6 +85,7 @@ icon to quit, or press `Ctrl+Q`.
 |---|---|
 | `n` | New message |
 | `r` | Reply |
+| `Ctrl+P` | Print |
 | `j` / `k`, arrows | Next / previous message |
 | `e` | Archive |
 | `Delete` | Delete |
