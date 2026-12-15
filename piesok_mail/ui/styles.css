@@ -240,7 +240,10 @@ svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:
   radial-gradient(700px 380px at 8% 0,color-mix(in srgb,var(--a1) 24%,transparent),transparent 70%),
   radial-gradient(800px 460px at 100% 100%,color-mix(in srgb,var(--a3) 18%,transparent),transparent 70%)}
 [data-theme=black] .top{position:relative;background:linear-gradient(180deg,#2a2c37,#12131a 49%,#050507 51%,#0b0c11)}
-[data-theme=black] .top::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--grad);box-shadow:0 0 16px 2px color-mix(in srgb,var(--a2) 75%,transparent)}
+[data-theme=black] .top::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--grad);box-shadow:0 0 16px 2px color-mix(in srgb,var(--a2) 75%,transparent);animation:glow 7s ease-in-out infinite}
+/* a slow breath, the strip never goes dark: only the opacity changes, so it costs nothing */
+@keyframes glow{0%,100%{opacity:.62}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){[data-theme=black] .top::after{animation:none}}
 [data-theme=black] :is(.card,.dialog,#menu:not(:empty)){background:linear-gradient(168deg,#1c1e28 0,#0e0f15 120px,#08090d 55%,#0c0d13)}
 [data-theme=black] :is(.compose-btn,.btn.primary,.rail button.on,.chip.on,.seg button.on,.tag,.logo i,.empty .art,.att .ic,.swatch,.tile i){
   background-image:var(--gloss),var(--grad-own,var(--grad));
