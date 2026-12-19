@@ -384,6 +384,10 @@ def _decode_body(data, charset):
     return data.decode("utf-8", "replace")
 
 
+# the beginning of a whole HTML page, as some senders put it also where the plain text belongs
+HTML_PAGE = re.compile(r"[\s\ufeff]*(<!doctype\s+html|<html[\s>])", re.I)
+
+
 def parts(msg):
     """Splits a message into (html, text, attachments, inline images)."""
     html, text, atts, inline = None, None, [], {}
@@ -422,6 +426,8 @@ def parts(msg):
             continue
         name = _decode_name(name) if name else "attachment" + (mimetypes.guess_extension(kind) or ".bin")
         atts.append({"name": name, "type": kind, "data": data})
+    if html and text and HTML_PAGE.match(text):
+        text = None  # not plain text at all: callers make their own from the HTML
     return html, text, atts, inline
 
 

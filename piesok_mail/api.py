@@ -53,6 +53,19 @@ class Api:
         self.open_url = webbrowser.open  # the window replaces this with the desktop's way
         self.changing = threading.RLock()
         self._purge()
+        self._repair_previews()
+
+    def _repair_previews(self):
+        """Messages stored before 0.9.3 may show HTML source as their preview."""
+        rows = self.store.all("SELECT id, text, raw FROM messages WHERE raw IS NOT NULL AND draft IS NULL "
+                              "AND (text LIKE '<!doctype html%' OR text LIKE '<html%')")
+        for row in rows:
+            try:
+                text = mail.summary(row["raw"])["text"]
+            except Exception:
+                continue  # one broken message must not stop the start
+            if text != row["text"]:
+                self.store.update(row["id"], text=text)
 
     def _purge(self):
         """Deletes leftover copies of files: removed attachments and opened ones from a crashed run."""
